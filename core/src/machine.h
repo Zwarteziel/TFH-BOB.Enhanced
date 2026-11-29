@@ -91,6 +91,7 @@ typedef struct Machine {
     /* PC speaker */
     int spk_on;
     double spk_phase;        /* phase of the PIT channel 2 square wave, 0..1 */
+    double run_target_us;    /* where machine_run should have ended (see there) */
 
     /* DOS */
     FILE *files[MAX_FILES];
