@@ -131,7 +131,8 @@ static void config_write(const char *path, const Config *c) {
         "sound=%s\n"
         "; PC speaker sounds: pc = as the PC speaker (square wave), adlib = played\n"
         "; with a softer FM instrument on the AdLib (for games that only have\n"
-        "; speaker sound, such as Battlehawks)\n"
+        "; speaker sound, such as Battlehawks), tandy = the Tandy 1000 sound chip\n"
+        "; (Battlehawks: switches on the game's own, never released Tandy sound)\n"
         "speaker=%s\n"
         "; Volume 0-100\n"
         "volume=%d\n"
@@ -154,7 +155,7 @@ static void config_write(const char *path, const Config *c) {
         "; Expert: pass your own command line to the game instead (e.g. %s)\n"
         "args=%s\n\n",
         c->joystick < 0 ? "auto" : (c->joystick ? "on" : "off"),
-        c->sound == 2 ? "sb" : (c->sound ? "1" : "0"), c->speaker ? "adlib" : "pc", c->volume,
+        c->sound == 2 ? "sb" : (c->sound ? "1" : "0"), c->speaker == 2 ? "tandy" : (c->speaker ? "adlib" : "pc"), c->volume,
         c->kb_flight ? "stick" : "classic", c->kb_ramp, c->kb_return,
         c->key_rate, c->key_delay, c->diag_keys, GAME.args_example ? GAME.args_example : "", c->args);
     fprintf(f,
@@ -279,7 +280,7 @@ static void config_load(Config *cfg, const char *path) {
             else if (!strcmp(k, "joystick")) cfg->joystick = !strcmp(v, "on") || !strcmp(v, "1") ? 1 : (!strcmp(v, "off") || !strcmp(v, "0") ? 0 : -1);
             else if (!strcmp(k, "sound")) cfg->sound = !SDL_strcasecmp(v, "sb") || !SDL_strcasecmp(v, "soundblaster") ? 2 : (!SDL_strcasecmp(v, "adlib") ? 1 : atoi(v));
             else if (!strcmp(k, "volume")) cfg->volume = atoi(v);
-            else if (!strcmp(k, "speaker")) cfg->speaker = !SDL_strcasecmp(v, "adlib") || !SDL_strcasecmp(v, "fm") ? 1 : 0;
+            else if (!strcmp(k, "speaker")) cfg->speaker = !SDL_strcasecmp(v, "tandy") ? 2 : (!SDL_strcasecmp(v, "adlib") || !SDL_strcasecmp(v, "fm") ? 1 : 0);
             else if (!strcmp(k, "args")) snprintf(cfg->args, sizeof cfg->args, "%s", v);
             else if (!strcmp(k, "diagnostic_keys")) cfg->diag_keys = atoi(v) != 0;
             else if (!strcmp(k, "keyboard_flight")) cfg->kb_flight = !SDL_strcasecmp(v, "classic") || !strcmp(v, "0") ? 0 : 1;

@@ -88,6 +88,11 @@ static uint16_t pit_count(Machine *m, int ch) {
 
 static void opl_sync(Machine *m);
 static void spk_to_opl(Machine *m, int pit);
+static void joy_menu_tap(Machine *m);
+void machine_joystick_menu(Machine *m, int on);
+#ifndef JM_TAP
+#define JM_TAP 2
+#endif
 
 static void pit_write(Machine *m, int port, uint8_t v) {
     if (port == 0x43) {
@@ -133,6 +138,57 @@ static uint8_t pit_read(Machine *m, int ch) {
     return r;
 }
 
+/* ------------------------------------------------------------------ Tandy sound */
+/* SN76496 as in the Tandy 1000 (3.579545 MHz): three square waves and a
+ * noise generator, 4-bit attenuation in 2 dB steps. Run at clock/16 and
+ * averaged per output sample. */
+#define SN_CLOCK (3579545.0 / 16.0)
+static void sn_reset(Machine *m) {
+    for (int i = 0; i < 4; i++) { m->sn_vol[i] = 15; m->sn_cnt[i] = 1; m->sn_out[i] = 1; }
+    for (int i = 0; i < 3; i++) m->sn_tone[i] = 0;
+    m->sn_noise = 0; m->sn_latch = 0; m->sn_lfsr = 0x8000; m->sn_acc = 0;
+}
+
+static void sn_write(Machine *m, uint8_t v) {
+    if (v & 0x80) {
+        m->sn_latch = (v >> 4) & 7;
+        int ch = m->sn_latch >> 1;
+        if (m->sn_latch & 1) m->sn_vol[ch] = v & 15;
+        else if (ch < 3) m->sn_tone[ch] = (uint16_t)((m->sn_tone[ch] & 0x3F0) | (v & 15));
+        else { m->sn_noise = v & 7; m->sn_lfsr = 0x8000; }
+    } else {
+        int ch = m->sn_latch >> 1;
+        if (m->sn_latch & 1) m->sn_vol[ch] = v & 15;
+        else if (ch < 3) m->sn_tone[ch] = (uint16_t)((m->sn_tone[ch] & 15) | (v & 0x3F) << 4);
+        else { m->sn_noise = v & 7; m->sn_lfsr = 0x8000; }
+    }
+}
+
+static int sn_sample(Machine *m) {
+    static const int amp[16] = {6000, 4766, 3786, 3007, 2389, 1897, 1507, 1197, 951, 755, 600, 477, 379, 301, 239, 0};
+    m->sn_acc += SN_CLOCK / m->audio_rate;
+    int steps = (int)m->sn_acc, sum = 0;
+    m->sn_acc -= steps;
+    if (steps < 1) steps = 1;
+    for (int k = 0; k < steps; k++) {
+        for (int c = 0; c < 3; c++)
+            if (--m->sn_cnt[c] <= 0) { m->sn_cnt[c] = m->sn_tone[c] ? m->sn_tone[c] : 1024; m->sn_out[c] ^= 1; }
+        if (--m->sn_cnt[3] <= 0) {
+            int r = m->sn_noise & 3;
+            m->sn_cnt[3] = r == 3 ? (m->sn_tone[2] ? m->sn_tone[2] : 1024) : 0x10 << r;
+            m->sn_out[3] ^= 1;
+            if (m->sn_out[3]) {            /* the shift register steps on every second edge */
+                uint32_t fb = m->sn_noise & 4 ? ((m->sn_lfsr >> 2) ^ (m->sn_lfsr >> 3)) & 1 : m->sn_lfsr & 1;
+                m->sn_lfsr = (m->sn_lfsr >> 1) | fb << 15;
+            }
+        }
+        for (int c = 0; c < 3; c++)       /* a period of 0 or 1 is a steady level */
+            sum += (m->sn_tone[c] > 1 ? (m->sn_out[c] ? 1 : -1) : 1) * amp[m->sn_vol[c]];
+        sum += ((m->sn_lfsr & 1) ? 1 : -1) * amp[m->sn_vol[3]];
+    }
+    return sum / steps;
+}
+
 /* ------------------------------------------------------------------ OPL */
 static void opl_sync(Machine *m) {
     if (m->audio_rate <= 0) return;
@@ -157,12 +213,13 @@ static void opl_sync(Machine *m) {
             if (m->spk_phase >= 1.0) m->spk_phase -= floor(m->spk_phase);
             hi += m->spk_phase < 0.5;
         }
-        int spk = m->spk_on && !m->spk_mode ? (hi * 2 - 8) * 3000 / 8 : 0;
-        if (m->spk_mode) {   /* noise effects in AdLib mode: 1.2 kHz low-pass, +6 dB */
+        int spk = m->spk_on && m->spk_mode != 1 ? (hi * 2 - 8) * 3000 / 8 : 0;
+        if (m->spk_mode == 1) {   /* noise effects in AdLib mode: 1.2 kHz low-pass, +6 dB */
             double x = m->spk_on && m->spk_noise ? (hi * 2 - 8) * 3000 / 8 * 2.0 : 0;
             m->spk_lp += (x - m->spk_lp) * (1.0 - exp(-6.283185307 * 1200.0 / m->audio_rate));
             spk = (int)m->spk_lp;
         }
+        if (m->spk_mode == 2) spk += sn_sample(m);
         int l = s[0] + spk, r = s[1] + spk;
         if (l > 32767) l = 32767; if (l < -32768) l = -32768;
         if (r > 32767) r = 32767; if (r < -32768) r = -32768;
@@ -383,6 +440,7 @@ static uint8_t port_in(void *h, uint16_t port) {
             float pos = m->joy_axis[a];
             if (cal && a == 0) pos = m->joy_cal_x;
             if (cal && a == 1) pos = m->joy_cal_y;
+            if (m->joy_menu_taps && a < 2) pos = m->jm_axis[a];
             if (pos < -1) pos = -1;
             if (pos > 1) pos = 1;
             if (a >= 2 && m->joy_axis[a] < -1.5f) continue; /* absent axis */
@@ -399,6 +457,27 @@ static uint8_t port_in(void *h, uint16_t port) {
     if (port >= 0x3B0 && port <= 0x3DF) return vga_in(m, port);
     machine_logf(m, 2, "IN  %04X\n", port);
     return 0xFF;
+}
+
+/* Menus on the joystick port (Battlehawks): the game moves the selection at
+ * every poll while the stick is deflected, every 10-15 ms, far too fast to
+ * stop on the option you want. In menus a deflection is therefore shown as
+ * a tap of a few polls, repeated like a held key: after 450 ms, then every
+ * 180 ms. In flight the stick is passed on unchanged. */
+static void joy_menu_tap(Machine *m) {
+    int d[2];
+    for (int a = 0; a < 2; a++) d[a] = m->joy_axis[a] > 0.5f ? 1 : (m->joy_axis[a] < -0.5f ? -1 : 0);
+    double now = now_us(m);
+    if (d[0] != m->jm_dir[0] || d[1] != m->jm_dir[1]) {
+        m->jm_dir[0] = d[0]; m->jm_dir[1] = d[1];
+        m->jm_left = d[0] || d[1] ? JM_TAP : 0;
+        m->jm_next_us = now + 450000.0;
+    } else if ((d[0] || d[1]) && now >= m->jm_next_us) {
+        m->jm_left = JM_TAP;
+        m->jm_next_us = now + 180000.0;
+    }
+    for (int a = 0; a < 2; a++) m->jm_axis[a] = m->jm_left > 0 ? (float)d[a] : 0.0f;
+    if (m->jm_left > 0) m->jm_left--;
 }
 
 static void port_out(void *h, uint16_t port, uint8_t v) {
@@ -422,10 +501,13 @@ static void port_out(void *h, uint16_t port, uint8_t v) {
     case 0x201:
         m->joy_trigger_us = now_us(m); m->joy_triggers++; m->joy_reads_at_trigger = m->joy_reads;
         if (m->joy_triggers == 1) { m->joy_cal_t = m->time_us; m->joy_cal_trig = 1; }
+        { int t = GAME.menu_joystick && !machine_in_3d(m) && !(m->joy_autocal && m->joy_cal_step < 9); machine_joystick_menu(m, t); }
+        if (m->joy_menu_taps) joy_menu_tap(m);
         return;
     case 0x388: case 0x228: case 0x220: case 0x222: m->opl_index = v;
         return;
     case 0x389: case 0x229: case 0x221: case 0x223: opl_write_data(m, v); return;
+    case 0xC0: opl_sync(m); sn_write(m, v); return;
     case 0x80: case 0xA0: case 0xA1: return;
     }
     if (port >= 0x3B0 && port <= 0x3DF) { vga_out(m, port, v); return; }
@@ -485,6 +567,11 @@ void machine_mouse_buttons(Machine *m, int buttons) {
     }
     m->mouse_buttons = buttons;
 }
+void machine_joystick_menu(Machine *m, int on) {
+    if (on && !m->joy_menu_taps) { m->jm_dir[0] = m->jm_dir[1] = 0; m->jm_left = 0; m->jm_axis[0] = m->jm_axis[1] = 0; }
+    m->joy_menu_taps = on;
+}
+
 void machine_joystick(Machine *m, float x, float y, float x2, float y2, int buttons) {
     m->joy_axis[0] = x; m->joy_axis[1] = y; m->joy_axis[2] = x2; m->joy_axis[3] = y2;
     m->joy_buttons = (uint8_t)buttons;
@@ -820,6 +907,7 @@ Machine *machine_create(const char *gamedir, const char *exe, const char *args) 
     m->mouse_maxx = 639; m->mouse_maxy = 199;
     m->mouse_x = 320; m->mouse_y = 100;
     OPL3_Reset(&m->opl, 44100);
+    sn_reset(m);
     hle_init(m);
     vga_set_mode(m, 3, 1);
     if (hle_load_program(m, exe, args) != 0) {
@@ -849,7 +937,7 @@ static void spk_key_off(Machine *m) {
 }
 
 static void spk_to_opl(Machine *m, int pit) {
-    if (!m->spk_mode || m->audio_rate <= 0) return;
+    if (m->spk_mode != 1 || m->audio_rate <= 0) return;
     if (!m->spk_opl_ready) {
         static const uint8_t regs[][2] = {
             {0x32, 0x21}, {0x72, 0xF0}, {0x92, 0x0F}, {0xF2, 0x00}, /* operator 1: sustain, mult 1 */
