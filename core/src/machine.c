@@ -768,10 +768,30 @@ void machine_run(Machine *m, double us) {
 
 uint64_t machine_frames(Machine *m) { return m->cpu.watch_hits; }
 
+static void pace_hold(Machine *m, CPU *c);
+
 static void on_present(void *host, CPU *c) {
     Machine *m = host;
     if (m->hires && GAME.view->present) GAME.view->present(m->hires, m, c);
-    if (m->pace_fps <= 0 || !machine_in_3d(m)) return;
+    if (m->pace_fps <= 0 || !machine_in_3d(m) || (m->hires && GAME.view->present_done)) return;
+    /* hold the game when the routine has put the frame on the screen: at
+     * the instruction after its call (near or far, read from the stack) */
+    uint32_t sp = ((uint32_t)c->s[SS] << 4) + c->r[SP];
+    uint16_t ip = m->mem[sp] | m->mem[sp + 1] << 8, cs = m->mem[sp + 2] | m->mem[sp + 3] << 8;
+    uint32_t near = ((uint32_t)c->s[CS] << 4) + ip, far = ((uint32_t)cs << 4) + ip;
+    if (near >= 3 && m->mem[near - 3] == 0xE8) c->ret_lin = near;
+    else if (far >= 5 && far < 0xA0000 && m->mem[far - 5] == 0x9A) c->ret_lin = far;
+    else { pace_hold(m, c); return; } /* unknown caller: hold here */
+    c->ret_sp = 0xFFFF;
+}
+
+static void on_present_done(void *host, CPU *c) {
+    Machine *m = host;
+    if (m->hires && GAME.view->present_done) { GAME.view->present_done(m->hires, m, c); return; }
+    if (m->pace_fps > 0) pace_hold(m, c);
+}
+
+static void pace_hold(Machine *m, CPU *c) {
     double now = now_us(m), iv = 1e6 / m->pace_fps;
     if (m->pace_next_us < now - iv) { m->pace_next_us = now; m->pace_late++; } /* too far behind: no catching up */
     if (now < m->pace_next_us) {   /* early: hold the game after this instruction */
@@ -817,10 +837,6 @@ void machine_set_frame_rate(Machine *m, double fps) {
     m->pace_next_us = 0;
 }
 
-static void on_present_done(void *host, CPU *c) {
-    Machine *m = host;
-    if (m->hires && GAME.view->present_done) GAME.view->present_done(m->hires, m, c);
-}
 
 static void on_data_write(void *host, CPU *c, uint32_t a) {
     Machine *m = host;
