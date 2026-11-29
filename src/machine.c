@@ -87,7 +87,7 @@ static uint16_t pit_count(Machine *m, int ch) {
 }
 
 static void opl_sync(Machine *m);
-static void spk_to_opl(Machine *m);
+static void spk_to_opl(Machine *m, int pit);
 
 static void pit_write(Machine *m, int port, uint8_t v) {
     if (port == 0x43) {
@@ -112,7 +112,7 @@ static void pit_write(Machine *m, int port, uint8_t v) {
         break;
     }
     m->pit_start_us[ch] = now_us(m);
-    if (ch == 2) spk_to_opl(m);
+    if (ch == 2) spk_to_opl(m, 1);
     if (ch == 0) {
         m->next_irq0_us = now_us(m) + pit_period_us(m, 0);
         machine_logf(m, 1, "PIT ch0 reload=%u (%.2f Hz)\n", m->pit_reload[0], 1e6 / pit_period_us(m, 0));
@@ -158,6 +158,11 @@ static void opl_sync(Machine *m) {
             hi += m->spk_phase < 0.5;
         }
         int spk = m->spk_on && !m->spk_mode ? (hi * 2 - 8) * 3000 / 8 : 0;
+        if (m->spk_mode) {   /* noise effects in AdLib mode: 1.2 kHz low-pass, +6 dB */
+            double x = m->spk_on && m->spk_noise ? (hi * 2 - 8) * 3000 / 8 * 2.0 : 0;
+            m->spk_lp += (x - m->spk_lp) * (1.0 - exp(-6.283185307 * 1200.0 / m->audio_rate));
+            spk = (int)m->spk_lp;
+        }
         int l = s[0] + spk, r = s[1] + spk;
         if (l > 32767) l = 32767; if (l < -32768) l = -32768;
         if (r > 32767) r = 32767; if (r < -32768) r = -32768;
@@ -412,7 +417,7 @@ static void port_out(void *h, uint16_t port, uint8_t v) {
         opl_sync(m);
         m->port61 = v;
         m->spk_on = (v & 3) == 3;
-        spk_to_opl(m);
+        spk_to_opl(m, 0);
         return;
     case 0x201:
         m->joy_trigger_us = now_us(m); m->joy_triggers++; m->joy_reads_at_trigger = m->joy_reads;
@@ -824,14 +829,26 @@ Machine *machine_create(const char *gamedir, const char *exe, const char *args) 
     return m;
 }
 
-/* Speaker tones on AdLib channel 9 (operators 0x12 and 0x15), held while the
- * speaker is on and following every change of the PIT channel 2 count
- * without a new attack. FM with feedback 4 and a strong modulator: for the
- * Battlehawks engine (about 33 Hz) most energy lands at 100-500 Hz, 6 dB(A)
- * above the speaker square wave (a weaker modulator sounded dull, feedback
- * 6 harsh). Tones from 80 Hz up (gunfire: fast jumps between 130 and 220 Hz)
- * get an even stronger modulator: brighter, and 6 dB(A) above the speaker. */
-static void spk_to_opl(Machine *m) {
+/* Speaker sounds on AdLib (speaker=adlib), FM channel 9. The PIT channel 2
+ * count is followed while the speaker is on, without a new attack per
+ * change. Battlehawks plays its sounds from a small sequencer: each sound
+ * starts with count 0 and pauses with count 1. Two kinds:
+ * - tones: the engine (about 33 Hz, smooth vibrato), beeps. FM with
+ *   feedback 4 and a strong modulator below 80 Hz (most energy at
+ *   100-500 Hz, 6 dB(A) above the speaker square wave); from 80 Hz up a
+ *   modulator 18 dB weaker, or beeps get shrill.
+ * - noise: gunfire and explosions jump to a random count every tick
+ *   (130-320 Hz for guns, 18 Hz-18 kHz for explosions). As FM every jump
+ *   was a new, bright little tone: guns quacked, explosions whistled. A
+ *   sound with a jump of more than 12% among its first changes is noise for
+ *   the rest of it, and plays as the speaker square wave through a 1.2 kHz
+ *   low-pass: the original rasp and rumble, without the shrill top.
+ * The kind is decided at the second count of a sound (4 ms later). */
+static void spk_key_off(Machine *m) {
+    if (m->spk_opl_on) { OPL3_WriteReg(&m->opl, 0xB8, (uint8_t)((m->spk_opl_fb >> 8) & 0x1F)); m->spk_opl_on = 0; }
+}
+
+static void spk_to_opl(Machine *m, int pit) {
     if (!m->spk_mode || m->audio_rate <= 0) return;
     if (!m->spk_opl_ready) {
         static const uint8_t regs[][2] = {
@@ -840,19 +857,34 @@ static void spk_to_opl(Machine *m) {
             {0xC8, 0x08},                           /* feedback 4, FM */
         };
         for (size_t i = 0; i < sizeof regs / sizeof regs[0]; i++) OPL3_WriteReg(&m->opl, regs[i][0], regs[i][1]);
-        m->spk_opl_ready = 1; m->spk_opl_on = 0; m->spk_opl_fb = -1; m->spk_opl_band = -1;
+        m->spk_opl_ready = 1; m->spk_opl_on = 0; m->spk_opl_fb = -1; m->spk_opl_band = -1; m->spk_opl_tb = -1;
+        m->spk_opl_wait = 0; m->spk_opl_count = 0; m->spk_opl_jumps = 0; m->spk_noise = 0;
     }
-    double f = PIT_HZ / (m->pit_reload[2] ? m->pit_reload[2] : 65536);
-    int on = m->spk_on && f >= 16.0 && f <= 6000.0;
-    if (!on) {
-        if (m->spk_opl_on) { OPL3_WriteReg(&m->opl, 0xB8, (uint8_t)((m->spk_opl_fb >> 8) & 0x1F)); m->spk_opl_on = 0; }
+    unsigned cnt = m->pit_reload[2];
+    if (cnt == 0) {                    /* a new sound starts */
+        spk_key_off(m);
+        m->spk_opl_band = -1; m->spk_opl_wait = 0; m->spk_opl_count = 0; m->spk_opl_jumps = 0; m->spk_noise = 0;
         return;
     }
-    int band = f >= 80.0;
-    if (band != m->spk_opl_band) {
-        OPL3_WriteReg(&m->opl, 0x52, band ? 0x00 : 0x08); /* modulator level (0 = strongest, 0.75 dB per step) */
+    if (cnt == 1 || !m->spk_on) { spk_key_off(m); return; }
+    if (pit) {
+        if (m->spk_opl_count > 1)
+            m->spk_opl_jumps = (m->spk_opl_jumps << 1 | (fabs(log((double)cnt / m->spk_opl_count)) > 0.12)) & 15;
+        m->spk_opl_count = cnt;
+    }
+    if (m->spk_opl_band < 0) {         /* first count of a sound: wait for the next */
+        if (!m->spk_opl_wait) { m->spk_opl_wait = 1; return; }
+        if (!pit) return;
+    }
+    double f = PIT_HZ / cnt;
+    int band = m->spk_opl_jumps || m->spk_opl_band == 2 ? 2 : f >= 80.0;
+    m->spk_opl_band = band;
+    m->spk_noise = band == 2;
+    if (band == 2 || f < 20.0 || f > 6000.0) { spk_key_off(m); return; }
+    if (band != m->spk_opl_tb) {
+        OPL3_WriteReg(&m->opl, 0x52, band ? 0x18 : 0x08); /* modulator level (0 = strongest, 0.75 dB per step) */
         OPL3_WriteReg(&m->opl, 0x55, 0x00);               /* carrier at full level */
-        m->spk_opl_band = band;
+        m->spk_opl_tb = band;
     }
     int block = 0;
     double fn = f * 1048576.0 / 49716.0;      /* F-number at block 0 */
@@ -869,7 +901,8 @@ void machine_set_speaker_mode(Machine *m, int mode) {
     opl_sync(m);
     if (m->spk_opl_on) { OPL3_WriteReg(&m->opl, 0xB8, 0); m->spk_opl_on = 0; }
     m->spk_mode = mode;
-    spk_to_opl(m);
+    m->spk_noise = 0;
+    spk_to_opl(m, 0);
 }
 
 void machine_set_audio_rate(Machine *m, int rate) {
