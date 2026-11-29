@@ -98,7 +98,7 @@ typedef struct Machine {
     int spk_on;
     /* Tandy/PCjr sound chip (SN76496 at port C0h), sounded in speaker mode 2 */
     uint16_t sn_tone[3]; uint8_t sn_vol[4], sn_noise, sn_latch;
-    int sn_cnt[4], sn_out[4]; uint32_t sn_lfsr; double sn_acc;
+    int sn_cnt[4], sn_out[4]; uint32_t sn_lfsr; double sn_acc, sn_hx, sn_hy; /* + DC blocker state */
     double spk_phase;        /* phase of the PIT channel 2 square wave, 0..1 */
     int spk_mode;            /* 0 = PC speaker, 1 = speaker tones played on AdLib channel 9 */
     int spk_opl_ready, spk_opl_on, spk_opl_fb, spk_opl_band; /* instrument loaded, key on, block/fnum sent, sound kind (-1 = not known yet, 0/1 = low/high tone, 2 = noise) */
