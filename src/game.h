@@ -41,6 +41,14 @@ typedef struct GameInfo {
     const char *original;     /* "Their Finest Hour (1989)", for the ini file */
     int ega_monitor;          /* monitor=auto: 1 = EGA monitor, 0 = VGA monitor */
     const char *args_example; /* example for args= in the ini file */
+    /* default emulated CPU speed (mips=) in million instructions per second;
+     * 0 = the core default (40). The 1988/1989 games run per frame, so their
+     * speed follows the CPU speed: they get the speed of their machines. */
+    double default_mips;
+    /* 1 = the game calibrates the joystick at start (centre, upper left, lower
+     * right, each confirmed with the button) and the core answers that for
+     * the player; 0 = the game does not, and the stick is passed on as is */
+    int joy_autocal;
 
     void (*defaults)(Config *c);
     /* game-specific lines of the [game] section of the ini file */
@@ -50,8 +58,10 @@ typedef struct GameInfo {
     void (*build_args)(const Config *c, int joy, char *out, size_t n);
     /* keys typed for the player at start-up, e.g. the answer to a graphics
      * menu: up to 15 scancodes (0 ends), each pressed and released after
-     * 'startup_delay_ms' of emulated time and then 300 ms apart */
-    void (*startup_keys)(const Config *c, uint8_t *codes);
+     * 'startup_delay_ms' of emulated time and then 300 ms apart. joy = a
+     * joystick is offered to the game. The automatic joystick calibration
+     * (joy_autocal) starts after these keys. */
+    void (*startup_keys)(const Config *c, int joy, uint8_t *codes);
     double startup_delay_ms;
     /* a short note for the status line when a key is pressed (once), or NULL */
     const char *(*key_note)(const Config *c, int scancode, int in_3d);

@@ -77,12 +77,13 @@ int main(int argc, char **argv) {
     const char *exe = getenv("LWAC_EXE") ? getenv("LWAC_EXE") : GAME.exe[0];
     Machine *m = machine_create(argv[1], exe, args);
     if (!m) return 1;
+    if (GAME.default_mips > 0) m->ips = GAME.default_mips;
     if (argc <= 5 && GAME.startup_keys && !getenv("LWAC_NO_STARTUP_KEYS")) {
         static Config c;
         c.sound = 1; c.detail = 5; c.joystick = 1;
         if (GAME.defaults) GAME.defaults(&c);
         uint8_t codes[16] = {0};
-        GAME.startup_keys(&c, codes);
+        GAME.startup_keys(&c, 1, codes);
         if (codes[0]) machine_queue_keys(m, codes, GAME.startup_delay_ms);
     }
     if (argc > 4) m->log_level = atoi(argv[4]);
