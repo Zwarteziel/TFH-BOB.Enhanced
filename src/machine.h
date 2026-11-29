@@ -74,6 +74,12 @@ typedef struct Machine {
     uint8_t joy_buttons;     /* bit set = pressed */
     double joy_trigger_us;
     uint64_t joy_reads, joy_triggers, joy_reads_at_trigger;
+    /* Menus driven by the joystick (GameInfo.menu_joystick): a deflection
+     * is shown to the game as short taps with key-like repeat, see port 201h */
+    int joy_menu_taps;
+    int jm_dir[2], jm_left;
+    double jm_next_us;
+    float jm_axis[2];
     /* automatic answer to the game's start-up joystick calibration */
     int joy_autocal, joy_cal_step;
     double joy_cal_t; uint64_t joy_cal_trig;
@@ -90,6 +96,9 @@ typedef struct Machine {
     double audio_gen_pos;    /* samples generated (fractional bookkeeping) */
     /* PC speaker */
     int spk_on;
+    /* Tandy/PCjr sound chip (SN76496 at port C0h), sounded in speaker mode 2 */
+    uint16_t sn_tone[3]; uint8_t sn_vol[4], sn_noise, sn_latch;
+    int sn_cnt[4], sn_out[4]; uint32_t sn_lfsr; double sn_acc;
     double spk_phase;        /* phase of the PIT channel 2 square wave, 0..1 */
     int spk_mode;            /* 0 = PC speaker, 1 = speaker tones played on AdLib channel 9 */
     int spk_opl_ready, spk_opl_on, spk_opl_fb, spk_opl_band; /* instrument loaded, key on, block/fnum sent, sound kind (-1 = not known yet, 0/1 = low/high tone, 2 = noise) */

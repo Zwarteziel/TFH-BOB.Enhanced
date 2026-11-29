@@ -91,6 +91,7 @@ int main(int argc, char **argv) {
     FILE *wav = NULL; long wav_frames = 0;
     if (getenv("LWAC_WAV")) { wav = fopen(getenv("LWAC_WAV"), "wb"); machine_set_audio_rate(m, 44100); fseek(wav, 44, SEEK_SET); }
     if (getenv("LWAC_SPEAKER") && !strcmp(getenv("LWAC_SPEAKER"), "adlib")) machine_set_speaker_mode(m, 1);
+    if (getenv("LWAC_SPEAKER") && !strcmp(getenv("LWAC_SPEAKER"), "tandy")) machine_set_speaker_mode(m, 2);
     Ev ev[512]; int nev = 0;
     FILE *sf = fopen(argv[3], "r");
     char line[256];
