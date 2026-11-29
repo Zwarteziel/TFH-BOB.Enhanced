@@ -824,26 +824,35 @@ Machine *machine_create(const char *gamedir, const char *exe, const char *args) 
     return m;
 }
 
-/* Speaker tones on AdLib channel 9 (operators 0x12 and 0x15): an FM voice
- * with feedback, so the low engine tones keep some of their edge, held
- * while the speaker is on and following every change of the PIT channel 2
- * count without a new attack. */
+/* Speaker tones on AdLib channel 9 (operators 0x12 and 0x15), held while the
+ * speaker is on and following every change of the PIT channel 2 count
+ * without a new attack. FM with feedback 4 and a strong modulator: for the
+ * Battlehawks engine (about 33 Hz) most energy lands at 100-500 Hz, 6 dB(A)
+ * above the speaker square wave (a weaker modulator sounded dull, feedback
+ * 6 harsh). Tones from 80 Hz up (gunfire: fast jumps between 130 and 220 Hz)
+ * get an even stronger modulator: brighter, and 6 dB(A) above the speaker. */
 static void spk_to_opl(Machine *m) {
     if (!m->spk_mode || m->audio_rate <= 0) return;
     if (!m->spk_opl_ready) {
         static const uint8_t regs[][2] = {
-            {0x32, 0x21}, {0x52, 0x1C}, {0x72, 0xF0}, {0x92, 0x0F}, {0xF2, 0x00}, /* modulator */
-            {0x35, 0x21}, {0x55, 0x00}, {0x75, 0xF0}, {0x95, 0x0F}, {0xF5, 0x00}, /* carrier */
-            {0xC8, 0x0C},                           /* feedback 6, FM */
+            {0x32, 0x21}, {0x72, 0xF0}, {0x92, 0x0F}, {0xF2, 0x00}, /* operator 1: sustain, mult 1 */
+            {0x35, 0x21}, {0x75, 0xF0}, {0x95, 0x0F}, {0xF5, 0x00}, /* operator 2 */
+            {0xC8, 0x08},                           /* feedback 4, FM */
         };
         for (size_t i = 0; i < sizeof regs / sizeof regs[0]; i++) OPL3_WriteReg(&m->opl, regs[i][0], regs[i][1]);
-        m->spk_opl_ready = 1; m->spk_opl_on = 0; m->spk_opl_fb = -1;
+        m->spk_opl_ready = 1; m->spk_opl_on = 0; m->spk_opl_fb = -1; m->spk_opl_band = -1;
     }
     double f = PIT_HZ / (m->pit_reload[2] ? m->pit_reload[2] : 65536);
     int on = m->spk_on && f >= 16.0 && f <= 6000.0;
     if (!on) {
         if (m->spk_opl_on) { OPL3_WriteReg(&m->opl, 0xB8, (uint8_t)((m->spk_opl_fb >> 8) & 0x1F)); m->spk_opl_on = 0; }
         return;
+    }
+    int band = f >= 80.0;
+    if (band != m->spk_opl_band) {
+        OPL3_WriteReg(&m->opl, 0x52, band ? 0x00 : 0x08); /* modulator level (0 = strongest, 0.75 dB per step) */
+        OPL3_WriteReg(&m->opl, 0x55, 0x00);               /* carrier at full level */
+        m->spk_opl_band = band;
     }
     int block = 0;
     double fn = f * 1048576.0 / 49716.0;      /* F-number at block 0 */

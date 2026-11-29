@@ -92,7 +92,7 @@ typedef struct Machine {
     int spk_on;
     double spk_phase;        /* phase of the PIT channel 2 square wave, 0..1 */
     int spk_mode;            /* 0 = PC speaker, 1 = speaker tones played on AdLib channel 9 */
-    int spk_opl_ready, spk_opl_on, spk_opl_fb; /* instrument loaded, key on, block/fnum sent */
+    int spk_opl_ready, spk_opl_on, spk_opl_fb, spk_opl_band; /* instrument loaded, key on, block/fnum sent, level band */
     double run_target_us;    /* where machine_run should have ended (see there) */
 
     /* DOS */
