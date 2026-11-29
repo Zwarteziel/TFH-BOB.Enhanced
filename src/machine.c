@@ -87,6 +87,7 @@ static uint16_t pit_count(Machine *m, int ch) {
 }
 
 static void opl_sync(Machine *m);
+static void spk_to_opl(Machine *m);
 
 static void pit_write(Machine *m, int port, uint8_t v) {
     if (port == 0x43) {
@@ -111,6 +112,7 @@ static void pit_write(Machine *m, int port, uint8_t v) {
         break;
     }
     m->pit_start_us[ch] = now_us(m);
+    if (ch == 2) spk_to_opl(m);
     if (ch == 0) {
         m->next_irq0_us = now_us(m) + pit_period_us(m, 0);
         machine_logf(m, 1, "PIT ch0 reload=%u (%.2f Hz)\n", m->pit_reload[0], 1e6 / pit_period_us(m, 0));
@@ -155,7 +157,7 @@ static void opl_sync(Machine *m) {
             if (m->spk_phase >= 1.0) m->spk_phase -= floor(m->spk_phase);
             hi += m->spk_phase < 0.5;
         }
-        int spk = m->spk_on ? (hi * 2 - 8) * 3000 / 8 : 0;
+        int spk = m->spk_on && !m->spk_mode ? (hi * 2 - 8) * 3000 / 8 : 0;
         int l = s[0] + spk, r = s[1] + spk;
         if (l > 32767) l = 32767; if (l < -32768) l = -32768;
         if (r > 32767) r = 32767; if (r < -32768) r = -32768;
@@ -410,6 +412,7 @@ static void port_out(void *h, uint16_t port, uint8_t v) {
         opl_sync(m);
         m->port61 = v;
         m->spk_on = (v & 3) == 3;
+        spk_to_opl(m);
         return;
     case 0x201:
         m->joy_trigger_us = now_us(m); m->joy_triggers++; m->joy_reads_at_trigger = m->joy_reads;
@@ -821,8 +824,48 @@ Machine *machine_create(const char *gamedir, const char *exe, const char *args) 
     return m;
 }
 
+/* Speaker tones on AdLib channel 9 (operators 0x12 and 0x15): an FM voice
+ * with feedback, so the low engine tones keep some of their edge, held
+ * while the speaker is on and following every change of the PIT channel 2
+ * count without a new attack. */
+static void spk_to_opl(Machine *m) {
+    if (!m->spk_mode || m->audio_rate <= 0) return;
+    if (!m->spk_opl_ready) {
+        static const uint8_t regs[][2] = {
+            {0x32, 0x21}, {0x52, 0x1C}, {0x72, 0xF0}, {0x92, 0x0F}, {0xF2, 0x00}, /* modulator */
+            {0x35, 0x21}, {0x55, 0x00}, {0x75, 0xF0}, {0x95, 0x0F}, {0xF5, 0x00}, /* carrier */
+            {0xC8, 0x0C},                           /* feedback 6, FM */
+        };
+        for (size_t i = 0; i < sizeof regs / sizeof regs[0]; i++) OPL3_WriteReg(&m->opl, regs[i][0], regs[i][1]);
+        m->spk_opl_ready = 1; m->spk_opl_on = 0; m->spk_opl_fb = -1;
+    }
+    double f = PIT_HZ / (m->pit_reload[2] ? m->pit_reload[2] : 65536);
+    int on = m->spk_on && f >= 16.0 && f <= 6000.0;
+    if (!on) {
+        if (m->spk_opl_on) { OPL3_WriteReg(&m->opl, 0xB8, (uint8_t)((m->spk_opl_fb >> 8) & 0x1F)); m->spk_opl_on = 0; }
+        return;
+    }
+    int block = 0;
+    double fn = f * 1048576.0 / 49716.0;      /* F-number at block 0 */
+    while (fn >= 1023.5 && block < 7) { fn /= 2; block++; }
+    int fnum = (int)(fn + 0.5); if (fnum > 1023) fnum = 1023; if (fnum < 1) fnum = 1;
+    int fb = block << 10 | fnum;
+    if (fb == m->spk_opl_fb && m->spk_opl_on) return;
+    OPL3_WriteReg(&m->opl, 0xA8, (uint8_t)(fnum & 0xFF));
+    OPL3_WriteReg(&m->opl, 0xB8, (uint8_t)(0x20 | block << 2 | fnum >> 8));
+    m->spk_opl_fb = fb; m->spk_opl_on = 1;
+}
+
+void machine_set_speaker_mode(Machine *m, int mode) {
+    opl_sync(m);
+    if (m->spk_opl_on) { OPL3_WriteReg(&m->opl, 0xB8, 0); m->spk_opl_on = 0; }
+    m->spk_mode = mode;
+    spk_to_opl(m);
+}
+
 void machine_set_audio_rate(Machine *m, int rate) {
     m->audio_rate = rate;
+    m->spk_opl_ready = 0;
     OPL3_Reset(&m->opl, (uint32_t)rate);
     m->audio_gen_pos = m->time_us * rate / 1e6;
 }
