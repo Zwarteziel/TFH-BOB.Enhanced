@@ -24,6 +24,12 @@ typedef struct Machine {
      * the emulated clock started, plus the emulated time; see machine_clock */
     double clock_base;
     double ips;              /* instructions per microsecond */
+    /* Frame pacing (machine_set_frame_rate): in the 3D view the CPU runs
+     * pace_boost times faster and waits after each frame until the next is
+     * due, so the frame rate (= game speed in these games) stays constant */
+    double pace_fps, pace_boost, ips_run, pace_next_us, pace_until;
+    int pace_stall; uint32_t pace_lin; uint16_t pace_sp;
+    uint64_t pace_waits, pace_late;
     double slice_t0;         /* time at start of the current CPU slice */
     uint64_t slice_ic0;
     int in_slice;
@@ -187,6 +193,8 @@ int machine_in_3d(Machine *m);
 /* the player's throttle as the game holds it, 0-255 (one key press is 8), or
  * -1 when not in flight or not found */
 int machine_throttle(Machine *m);
+/* frames per second in the 3D view, 0 = off (the CPU speed sets the pace) */
+void machine_set_frame_rate(Machine *m, double fps);
 
 /* 1 when the game profile has a high-resolution 3D view (GAME.view) */
 int machine_has_hires(void);

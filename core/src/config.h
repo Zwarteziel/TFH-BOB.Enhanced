@@ -8,6 +8,7 @@ typedef struct Config {
     char gamedir[1024];
     char args[128];
     double mips;
+    double frame_rate;   /* frames per second in the 3D view, 0 = as fast as the CPU allows */
     int fullscreen;
     int width, height;
     int scale_mode;      /* 0 nearest, 1 linear, 2 sharp (integer prescale + linear) */

@@ -92,6 +92,7 @@ int main(int argc, char **argv) {
     if (getenv("LWAC_WAV")) { wav = fopen(getenv("LWAC_WAV"), "wb"); machine_set_audio_rate(m, 44100); fseek(wav, 44, SEEK_SET); }
     if (getenv("LWAC_SPEAKER") && !strcmp(getenv("LWAC_SPEAKER"), "adlib")) machine_set_speaker_mode(m, 1);
     if (getenv("LWAC_SPEAKER") && !strcmp(getenv("LWAC_SPEAKER"), "tandy")) machine_set_speaker_mode(m, 2);
+    if (getenv("LWAC_FPS")) machine_set_frame_rate(m, atof(getenv("LWAC_FPS")));
     Ev ev[512]; int nev = 0;
     FILE *sf = fopen(argv[3], "r");
     char line[256];
@@ -135,8 +136,9 @@ int main(int argc, char **argv) {
             else if (!strcmp(e->cmd, "stats")) {
                 uint64_t f0 = machine_frames(m), j0 = m->joy_triggers, w0 = m->cpu.vram_writes, s0 = m->stat_3da, d0 = m->stat_dac, i16 = m->int_count[0x16];
                 double dur = atof(e->arg); machine_run(m, dur * 1000); t += dur;
-                fprintf(stderr, "[stats] %.0fms: vram %llu bytes/s, 3DA %llu/s, DAC %llu/s, int16 %llu/s joy %.1f/s FRAMES %.1f/s\n", dur, (unsigned long long)((m->cpu.vram_writes - w0) * 1000 / dur), (unsigned long long)((m->stat_3da - s0) * 1000 / dur), (unsigned long long)((m->stat_dac - d0) * 1000 / dur), (unsigned long long)((m->int_count[0x16] - i16) * 1000 / dur), (m->joy_triggers - j0) * 1000.0 / dur, (machine_frames(m) - f0) * 1000.0 / dur);
+                fprintf(stderr, "[stats] t=%.0f %.0fms: vram %llu bytes/s, 3DA %llu/s, DAC %llu/s, int16 %llu/s joy %.1f/s FRAMES %.1f/s\n", m->time_us / 1000, dur, (unsigned long long)((m->cpu.vram_writes - w0) * 1000 / dur), (unsigned long long)((m->stat_3da - s0) * 1000 / dur), (unsigned long long)((m->stat_dac - d0) * 1000 / dur), (unsigned long long)((m->int_count[0x16] - i16) * 1000 / dur), (m->joy_triggers - j0) * 1000.0 / dur, (machine_frames(m) - f0) * 1000.0 / dur);
             }
+            else if (!strcmp(e->cmd, "pace")) machine_set_frame_rate(m, atof(e->arg));
             else if (!strcmp(e->cmd, "ticks")) { fprintf(stderr, "[ticks] t=%.0f raised=%llu lost=%llu wall=%.2fs\n", m->time_us/1000, (unsigned long long)m->ticks_raised, (unsigned long long)m->lost_ticks, (double)clock()/CLOCKS_PER_SEC); }
             else if (!strcmp(e->cmd, "thr")) fprintf(stderr, "[thr] t=%.0f %d cs=%04X ds=%04X\n", m->time_us / 1000, machine_throttle(m), m->thr_cs, m->thr_ds);
             else if (!strcmp(e->cmd, "joy4")) { float x, y, x2, y2; int b = 0; sscanf(e->arg, "%f %f %f %f %d", &x, &y, &x2, &y2, &b); machine_joystick(m, x, y, x2, y2, b); }
