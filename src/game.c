@@ -83,6 +83,7 @@ const GameInfo GAME = {
     .ega_monitor = 0,
     .args_example = "V 2 A",
     .default_mips = 3,
+    .default_fps = 30,
     .defaults = defaults,
     .ini_write = ini_write,
     .ini_read = ini_read,

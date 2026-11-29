@@ -13,7 +13,9 @@ Works with version 1.0 (October 1989) and the 1.1 update (July 1990). The progra
 
 ## Speed
 
-These games run per frame: on a faster computer the whole game runs faster, not only more smoothly. The emulated CPU therefore starts at the speed of a fast 286 AT (`mips=3` in the ini file, about DOSBox's default of 3000 cycles). Ctrl+F11 and Ctrl+F12 make it slower or faster and save the setting; the title bar shows the current speed.
+These games run per frame: on a faster computer the whole game runs faster, not only more smoothly. The emulated CPU therefore starts at the speed of a fast 286 AT (`mips=3` in the ini file, about DOSBox's default of 3000 cycles). The title bar shows the current CPU speed.
+
+Because the game advances one step per frame, it also slows down when the screen gets busy: many planes, bullets and explosions take longer to draw, so there are fewer frames per second and everything moves more slowly (DOSBox and the original PCs did the same). The program therefore holds the flight view at a steady 30 frames per second (`frame_rate=30` in the ini file): in a light scene the emulated CPU waits after each frame, in a busy one it runs up to three times faster, so the game keeps its speed. Ctrl+F11 and Ctrl+F12 make the game slower or faster (fewer or more frames per second) and save the setting. `frame_rate=0` gives the original behaviour, where the speed follows `mips`.
 
 
 Graphics: `graphics=vga` (320x200; mostly the EGA artwork, with a few extra colours for sky, ground and cockpit) or `ega` (640x200, 16 colours). The CRT shader emulates a VGA monitor by default (`monitor=auto`; Ctrl+F1 switches between a VGA and an EGA monitor).
@@ -30,7 +32,7 @@ A gamepad or flight stick moves the mouse pointer in the menus (A and B click) a
 | Ctrl+F7 / Ctrl+F8 | Stick response curve (saved) |
 | Ctrl+F9 | Speed, frame rate and CPU speed in the picture |
 | Ctrl+F10 | Release the mouse |
-| Ctrl+F11 / Ctrl+F12 | Emulated CPU slower / faster (saved) |
+| Ctrl+F11 / Ctrl+F12 | Game slower / faster: frames per second in flight, or the CPU speed with `frame_rate=0` (saved) |
 | F12 | Screenshot |
 
 ## Building
