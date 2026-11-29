@@ -35,6 +35,15 @@ static void build_args(const Config *c, int joy, char *out, size_t n) {
     snprintf(out, n, "%c %d %c", c->graphics == 1 ? 'E' : 'V', det, c->sound ? 'A' : 'I');
 }
 
+/* After the intro the game asks "Are you using a joystick?" (Y/N); with Y it
+ * asks to centre the stick, then upper left and lower right, each with the
+ * button. The answer is typed for the player and the calibration is
+ * answered by the core (joy_autocal). */
+static void startup_keys(const Config *c, int joy, uint8_t *codes) {
+    (void)c;
+    codes[0] = joy ? 0x15 /* Y */ : 0x31 /* N */;
+}
+
 const GameInfo GAME = {
     .name = "Their Finest Hour Enhanced",
     .short_name = "tfh",
@@ -43,8 +52,12 @@ const GameInfo GAME = {
     .original = "Their Finest Hour (1989)",
     .ega_monitor = 1,
     .args_example = "V 2 A",
+    .default_mips = 3,
     .defaults = defaults,
     .ini_write = ini_write,
     .ini_read = ini_read,
     .build_args = build_args,
+    .startup_keys = startup_keys,
+    .startup_delay_ms = 3000,
+    .joy_autocal = 1,
 };

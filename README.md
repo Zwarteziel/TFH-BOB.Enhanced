@@ -9,7 +9,12 @@ Early test version (0.1.x). It uses the shared core of [Lucasfilm WW2 Air Combat
 1. Put `TFH-Enhanced.exe` in the folder with the game: `BOB.EXE` and the `FLTS`, `PI` and `SCREENS` folders (installed with `INSTALL.BAT`, or copied from the original disks).
 2. Start `TFH-Enhanced.exe`. The first start writes `tfh-enhanced.ini` with all settings and an explanation for each.
 
-Works with version 1.0 (October 1989) and the 1.1 update (July 1990).
+Works with version 1.0 (October 1989) and the 1.1 update (July 1990). The program answers the game's joystick question and calibration for you.
+
+## Speed
+
+These games run per frame: on a faster computer the whole game runs faster, not only more smoothly. The emulated CPU therefore starts at the speed of a fast 286 AT (`mips=3` in the ini file, about DOSBox's default of 3000 cycles). Ctrl+F11 and Ctrl+F12 make it slower or faster and save the setting; the title bar shows the current speed.
+
 
 Graphics: `graphics=vga` (320x200; mostly the EGA artwork, with a few extra colours for sky, ground and cockpit) or `ega` (640x200, 16 colours). Either way the CRT shader emulates an EGA monitor by default (`monitor=auto`; Ctrl+F1 switches between an EGA and a VGA monitor).
 
@@ -23,7 +28,7 @@ Graphics: `graphics=vga` (320x200; mostly the EGA artwork, with a few extra colo
 | Ctrl+F7 / Ctrl+F8 | Stick response curve (saved) |
 | Ctrl+F9 | Speed, frame rate and CPU speed in the picture |
 | Ctrl+F10 | Release the mouse |
-| Ctrl+F11 / Ctrl+F12 | Emulated CPU slower / faster |
+| Ctrl+F11 / Ctrl+F12 | Emulated CPU slower / faster (saved) |
 | F12 | Screenshot |
 
 ## Building
