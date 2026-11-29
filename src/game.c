@@ -10,6 +10,7 @@
 #include <strings.h>
 #include <stdlib.h>
 #include "game.h"
+#include "machine.h"
 
 static void defaults(Config *c) { c->graphics = 0; c->detail = 2; }
 
@@ -35,6 +36,35 @@ static void build_args(const Config *c, int joy, char *out, size_t n) {
     snprintf(out, n, "%c %d %c", c->graphics == 1 ? 'E' : 'V', det, c->sound ? 'A' : 'I');
 }
 
+/* The 3D view is written to the screen once per frame by a routine that the
+ * menus never use (it writes only what changed since the previous frame):
+ * for VGA a copy that converts two 16-colour pixels per byte, for EGA one
+ * that writes the planes. Found in version 1.0 at linear 2D05C and 2B04C
+ * (load segment 01D1); the data addresses are wildcards. The core counts the
+ * calls of the routine at cpu.watch_lin (frames, machine_in_3d). */
+#define W 0x100 /* any byte */
+static const uint16_t sig_vga[] = {0x55, 0x8B, 0xEC, 0x1E, 0x56, 0x57, 0xA1, W, W, 0x2E, 0xA3, W, W, 0xA1, W, W, 0x2E, 0xA3, W, W,
+    0xA1, W, W, 0x2E, 0xA3, W, W, 0x8B, 0x1E, W, W, 0x2E, 0x89, 0x1E, W, W, 0x8B, 0x1E, W, W, 0x2E, 0x89, 0x1E, W, W,
+    0xBB, W, W, 0x2E, 0x89, 0x1E, W, W, 0xC5, 0x76, 0x06, 0xC4, 0x7E, 0x0A, 0xFC};
+static const uint16_t sig_ega[] = {0x55, 0x8B, 0xEC, 0x1E, 0x56, 0x57, 0x2E, 0xC7, 0x06, W, W, 0x00, 0x00, 0xA1, W, W, 0x2E, 0xA3, W, W,
+    0xA1, W, W, 0x2E, 0xA3, W, W, 0xA1, W, W, 0x2E, 0xA3, W, W, 0x8B, 0x1E, W, W, 0x2E, 0x89, 0x1E, W, W};
+
+static int match(const uint8_t *p, const uint16_t *sig, size_t n) {
+    for (size_t i = 0; i < n; i++) if (sig[i] != W && p[i] != sig[i]) return 0;
+    return 1;
+}
+
+static void scan(Machine *m) {
+    int vga = m->vmode == 0x13;
+    const uint16_t *sig = vga ? sig_vga : sig_ega;
+    size_t n = vga ? sizeof sig_vga / 2 : sizeof sig_ega / 2;
+    uint32_t w = m->cpu.watch_lin;
+    if (w && match(m->mem + w, sig, n)) return;
+    m->cpu.watch_lin = 0;
+    for (uint32_t a = 0x500; a < 0xA0000 - n; a++)
+        if (m->mem[a] == 0x55 && match(m->mem + a, sig, n)) { m->cpu.watch_lin = a; break; }
+}
+
 /* After the intro the game asks "Are you using a joystick?" (Y/N); with Y it
  * asks to centre the stick, then upper left and lower right, each with the
  * button. The answer is typed for the player and the calibration is
@@ -50,7 +80,7 @@ const GameInfo GAME = {
     .exe = {"BOB.EXE", NULL},
     .files_hint = " and the FLTS, PI and SCREENS folders",
     .original = "Their Finest Hour (1989)",
-    .ega_monitor = 1,
+    .ega_monitor = 0,
     .args_example = "V 2 A",
     .default_mips = 3,
     .defaults = defaults,
@@ -60,4 +90,5 @@ const GameInfo GAME = {
     .startup_keys = startup_keys,
     .startup_delay_ms = 3000,
     .joy_autocal = 1,
+    .scan = scan,
 };

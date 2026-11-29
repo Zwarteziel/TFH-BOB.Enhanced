@@ -16,7 +16,9 @@ Works with version 1.0 (October 1989) and the 1.1 update (July 1990). The progra
 These games run per frame: on a faster computer the whole game runs faster, not only more smoothly. The emulated CPU therefore starts at the speed of a fast 286 AT (`mips=3` in the ini file, about DOSBox's default of 3000 cycles). Ctrl+F11 and Ctrl+F12 make it slower or faster and save the setting; the title bar shows the current speed.
 
 
-Graphics: `graphics=vga` (320x200; mostly the EGA artwork, with a few extra colours for sky, ground and cockpit) or `ega` (640x200, 16 colours). Either way the CRT shader emulates an EGA monitor by default (`monitor=auto`; Ctrl+F1 switches between an EGA and a VGA monitor).
+Graphics: `graphics=vga` (320x200; mostly the EGA artwork, with a few extra colours for sky, ground and cockpit) or `ega` (640x200, 16 colours). The CRT shader emulates a VGA monitor by default (`monitor=auto`; Ctrl+F1 switches between a VGA and an EGA monitor).
+
+A gamepad or flight stick moves the mouse pointer in the menus (A and B click) and is the joystick in flight.
 
 ## Keys
 
