@@ -146,7 +146,7 @@ static uint8_t pit_read(Machine *m, int ch) {
 static void sn_reset(Machine *m) {
     for (int i = 0; i < 4; i++) { m->sn_vol[i] = 15; m->sn_cnt[i] = 1; m->sn_out[i] = 1; }
     for (int i = 0; i < 3; i++) m->sn_tone[i] = 0;
-    m->sn_noise = 0; m->sn_latch = 0; m->sn_lfsr = 0x8000; m->sn_acc = 0;
+    m->sn_noise = 0; m->sn_latch = 0; m->sn_lfsr = 0x8000; m->sn_acc = 0; m->sn_hx = m->sn_hy = 0;
 }
 
 static void sn_write(Machine *m, uint8_t v) {
@@ -186,7 +186,12 @@ static int sn_sample(Machine *m) {
             sum += (m->sn_tone[c] > 1 ? (m->sn_out[c] ? 1 : -1) : 1) * amp[m->sn_vol[c]];
         sum += ((m->sn_lfsr & 1) ? 1 : -1) * amp[m->sn_vol[3]];
     }
-    return sum / steps;
+    /* the output is AC coupled, as on the real machine: a steady level
+     * (period 1, used for low notes switched by the volume) carries no DC */
+    double x = (double)sum / steps;
+    m->sn_hy = x - m->sn_hx + (1.0 - 6.283185307 * 10.0 / m->audio_rate) * m->sn_hy;
+    m->sn_hx = x;
+    return (int)m->sn_hy;
 }
 
 /* ------------------------------------------------------------------ OPL */
