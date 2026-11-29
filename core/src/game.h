@@ -1,0 +1,68 @@
+/* Lucasfilm WW2 Air Combat core - what each game gives the core.
+ * GPL-3.0-or-later.
+ *
+ * The core (CPU, BIOS/DOS, PC hardware, frontend, CRT shaders) is the same
+ * for Battlehawks 1942, Their Finest Hour and Secret Weapons of the
+ * Luftwaffe. Each game repository defines one GameInfo called GAME, with
+ * its name, its program, its command line and optional hooks into the
+ * emulated machine. Every hook may be NULL. */
+#ifndef LWAC_GAME_H
+#define LWAC_GAME_H
+#include <stdio.h>
+#include <stdint.h>
+#include <stddef.h>
+#include "cpu.h"
+#include "config.h"
+
+struct Machine;
+
+/* Optional high-resolution 3D view (see SWOTL Enhanced, hires.c). The core
+ * calls these from the CPU hooks it owns; 'v' is what create() returned. */
+typedef struct GameView {
+    void *(*create)(void);
+    void (*destroy)(void *v);
+    /* about once per emulated second: find the game's routines */
+    int (*scan)(void *v, struct Machine *m, int in_3d);
+    void (*detach)(void *v, struct Machine *m);
+    void (*present)(void *v, struct Machine *m, CPU *c);      /* cpu.watch_hook */
+    void (*present_done)(void *v, struct Machine *m, CPU *c); /* cpu.ret_hook */
+    void (*breakpoint)(void *v, struct Machine *m, CPU *c);   /* cpu.bp_hook */
+    void (*data_write)(void *v, struct Machine *m, CPU *c, uint32_t a); /* cpu.sh_hook */
+    int (*compose)(void *v, struct Machine *m, int n, uint32_t *out);
+    void (*debug)(void *v, struct Machine *m, FILE *out);
+    const char *(*state)(void *v);
+} GameView;
+
+typedef struct GameInfo {
+    const char *name;         /* "Their Finest Hour Enhanced": window title, messages */
+    const char *short_name;   /* "tfh": tfh-enhanced.ini, tfh-rec-0001.avi, tfh0001.bmp */
+    const char *exe[4];       /* the game's program, tried in this order; NULL ends */
+    const char *files_hint;   /* what the game folder holds, for the "not found" message */
+    const char *original;     /* "Their Finest Hour (1989)", for the ini file */
+    int ega_monitor;          /* monitor=auto: 1 = EGA monitor, 0 = VGA monitor */
+    const char *args_example; /* example for args= in the ini file */
+
+    void (*defaults)(Config *c);
+    /* game-specific lines of the [game] section of the ini file */
+    void (*ini_write)(FILE *f, const Config *c);
+    int (*ini_read)(Config *c, const char *key, const char *value); /* 1 = known key */
+    /* the game's command line; joy = a joystick is offered to the game */
+    void (*build_args)(const Config *c, int joy, char *out, size_t n);
+    /* keys typed for the player at start-up, e.g. the answer to a graphics
+     * menu: up to 15 scancodes (0 ends), each pressed and released after
+     * 'startup_delay_ms' of emulated time and then 300 ms apart */
+    void (*startup_keys)(const Config *c, uint8_t *codes);
+    double startup_delay_ms;
+    /* a short note for the status line when a key is pressed (once), or NULL */
+    const char *(*key_note)(const Config *c, int scancode, int in_3d);
+
+    /* machine hooks */
+    void (*scan)(struct Machine *m);    /* about once per emulated second */
+    int (*throttle)(struct Machine *m); /* player's throttle 0-255 as the game holds it, or -1 */
+    const GameView *view;               /* NULL: no high-resolution 3D view */
+    const char *view_help;              /* ini comment lines for hires= (with "; ") */
+} GameInfo;
+
+extern const GameInfo GAME;
+
+#endif
