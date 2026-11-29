@@ -24,7 +24,7 @@ void machine_logf(Machine *m, int level, const char *fmt, ...) {
 
 /* current emulated time, accurate to the instruction inside a CPU slice */
 static inline double now_us(Machine *m) {
-    if (m->in_slice) return m->slice_t0 + (double)(m->cpu.icount - m->slice_ic0) / m->ips;
+    if (m->in_slice) return m->slice_t0 + (double)(m->cpu.icount - m->slice_ic0) / m->ips_run;
     return m->time_us;
 }
 static inline void io_delay(Machine *m, double us) {
@@ -89,6 +89,7 @@ static uint16_t pit_count(Machine *m, int ch) {
 static void opl_sync(Machine *m);
 static void spk_to_opl(Machine *m, int pit);
 static void joy_menu_tap(Machine *m);
+static void pace_wait(Machine *m, double end);
 void machine_joystick_menu(Machine *m, int on);
 #ifndef JM_TAP
 #define JM_TAP 2
@@ -728,9 +729,13 @@ void machine_run(Machine *m, double us) {
     m->run_target_us += us;
     double end = m->run_target_us;
     CPU *c = &m->cpu;
+    int in3d = m->pace_fps > 0 && machine_in_3d(m);
+    m->ips_run = m->ips * (in3d ? m->pace_boost : 1.0);
+    if (!in3d) m->pace_stall = 0;
     while (m->time_us < end && !m->exited) {
         service_startup_keys(m);
         service_events(m);
+        if (m->pace_stall) { pace_wait(m, end); continue; }
         deliver_irq(m);
         double next = end;
         if (m->next_irq0_us < next) next = m->next_irq0_us;
@@ -741,7 +746,7 @@ void machine_run(Machine *m, double us) {
             continue;
         }
         double span = next - m->time_us;
-        int n = (int)(span * m->ips);
+        int n = (int)(span * m->ips_run);
         if (n < 16) n = 16;
         if (n > 4000) n = 4000;
         m->slice_t0 = m->time_us; m->slice_ic0 = c->icount; m->in_slice = 1;
@@ -766,6 +771,50 @@ uint64_t machine_frames(Machine *m) { return m->cpu.watch_hits; }
 static void on_present(void *host, CPU *c) {
     Machine *m = host;
     if (m->hires && GAME.view->present) GAME.view->present(m->hires, m, c);
+    if (m->pace_fps <= 0 || !machine_in_3d(m)) return;
+    double now = now_us(m), iv = 1e6 / m->pace_fps;
+    if (m->pace_next_us < now - iv) { m->pace_next_us = now; m->pace_late++; } /* too far behind: no catching up */
+    if (now < m->pace_next_us) {   /* early: hold the game after this instruction */
+        m->pace_until = m->pace_next_us;
+        m->pace_stall = 1; m->pace_lin = 0;
+        c->stop = 1;
+    }
+    m->pace_next_us += iv;
+}
+
+/* The game waits for its next frame. Interrupts are still served (the
+ * sound driver runs on the timer): the CPU runs the handler until it has
+ * returned to where the game was held. */
+static void pace_wait(Machine *m, double end) {
+    CPU *c = &m->cpu;
+    if (!m->pace_lin) { m->pace_lin = ((uint32_t)c->s[CS] << 4) + c->ip; m->pace_sp = c->r[SP]; m->pace_waits++; }
+    if (m->time_us >= m->pace_until) { m->pace_stall = 0; return; }
+    if ((m->pic_irr & (uint8_t)~m->pic_imr) && (c->fl & F_IF)) {
+        deliver_irq(m);
+        m->slice_t0 = m->time_us; m->slice_ic0 = c->icount; m->in_slice = 1;
+        m->slice_deadline = 1e300;
+        for (int n = 0; n < 2000000 && !m->exited; n++) {
+            if (((uint32_t)c->s[CS] << 4) + c->ip == m->pace_lin && c->r[SP] == m->pace_sp) break;
+            if (c->halted) break;
+            deliver_irq(m);
+            cpu_run(c, 1);
+        }
+        m->time_us = now_us(m);
+        m->in_slice = 0;
+        if (c->halted) m->pace_stall = 0;
+        return;
+    }
+    double next = end;
+    if (m->pace_until < next) next = m->pace_until;
+    if (m->next_irq0_us < next) next = m->next_irq0_us;
+    if (m->kbq_head != m->kbq_tail && m->kb_next_us < next && m->kb_next_us > m->time_us) next = m->kb_next_us;
+    m->time_us = next > m->time_us ? next : m->time_us + 1;
+}
+
+void machine_set_frame_rate(Machine *m, double fps) {
+    m->pace_fps = fps;
+    m->pace_stall = 0;
+    m->pace_next_us = 0;
 }
 
 static void on_present_done(void *host, CPU *c) {
@@ -888,7 +937,8 @@ Machine *machine_create(const char *gamedir, const char *exe, const char *args) 
     snprintf(m->gamedir, sizeof m->gamedir, "%s", gamedir);
     m->log = stderr;
     m->log_level = 0;
-    m->ips = 20.0;
+    m->ips = m->ips_run = 20.0;
+    m->pace_boost = 3.0;
     m->audio_rate = 0;
     m->cpu.mem = m->mem;
     m->cpu.host = m;

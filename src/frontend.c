@@ -71,6 +71,7 @@ static void config_defaults(Config *cfg) {
     strcpy(cfg->pad_rt, "PLUS");
     cfg->monitor = -1;
     if (GAME.default_mips > 0) cfg->mips = GAME.default_mips;
+    cfg->frame_rate = GAME.default_fps;
     if (GAME.defaults) GAME.defaults(cfg);
 }
 
@@ -121,6 +122,13 @@ static void config_write(const char *path, const Config *c) {
     else
         fprintf(f, "; Higher gives a smoother 3D view.\n");
     fprintf(f, "mips=%g\n", c->mips);
+    if (GAME.default_fps > 0)
+        fprintf(f, "; Frames per second held in the flight view (Ctrl+F11 / Ctrl+F12 adjust it\n"
+                   "; and save it here). The game slows down when many planes and bullets are\n"
+                   "; on screen; with a frame rate set, the CPU then runs up to 3x faster and\n"
+                   "; the game keeps its speed. 0 = off (the speed follows the CPU, as in\n"
+                   "; DOSBox). Default for this game: %g\n"
+                   "frame_rate=%g\n", GAME.default_fps, c->frame_rate);
     if (GAME.ini_write) GAME.ini_write(f, c);
     fprintf(f,
         "; Joystick: auto (on when a gamepad or joystick is connected at start, or\n"
@@ -275,6 +283,7 @@ static void config_load(Config *cfg, const char *path) {
         for (char *p = k; *p; p++) *p = (char)tolower((unsigned char)*p);
         if (!strcmp(section, "game")) {
             if (!strcmp(k, "gamedir")) snprintf(cfg->gamedir, sizeof cfg->gamedir, "%s", v);
+            else if (!strcmp(k, "frame_rate")) { cfg->frame_rate = atof(v); if (cfg->frame_rate < 0) cfg->frame_rate = 0; if (cfg->frame_rate > 200) cfg->frame_rate = 200; }
             else if (!strcmp(k, "mips")) { cfg->mips = atof(v); if (cfg->mips < 0.5) cfg->mips = 0.5; if (cfg->mips > 400) cfg->mips = 400; }
             else if (GAME.ini_read && GAME.ini_read(cfg, k, v)) { /* game-specific */ }
             else if (!strcmp(k, "joystick")) cfg->joystick = !strcmp(v, "on") || !strcmp(v, "1") ? 1 : (!strcmp(v, "off") || !strcmp(v, "0") ? 0 : -1);
@@ -1403,6 +1412,7 @@ int main(int argc, char **argv) {
     }
     if (a->gl) crtgl_set_monitor(a->gl, a->cfg.monitor < 0 ? GAME.ega_monitor : a->cfg.monitor);
     a->m->ips = a->cfg.mips;
+    machine_set_frame_rate(a->m, a->cfg.frame_rate);
     a->m->typ_rate_hz = a->cfg.key_rate;
     a->m->typ_delay_us = a->cfg.key_delay * 1000.0;
     a->frame = calloc(640 * 480, 4);
@@ -1487,7 +1497,17 @@ int main(int argc, char **argv) {
                     break;
                 }
                 if ((sc == SDL_SCANCODE_F11 || sc == SDL_SCANCODE_F12) && (e.key.mod & SDL_KMOD_CTRL)) {
-                    if (down) {
+                    if (down && a->cfg.frame_rate > 0) {
+                        /* frames are paced: the frame rate is the game speed */
+                        a->cfg.frame_rate = SDL_round(a->cfg.frame_rate * (sc == SDL_SCANCODE_F12 ? 1.1 : 1 / 1.1));
+                        if (a->cfg.frame_rate < 5) a->cfg.frame_rate = 5;
+                        if (a->cfg.frame_rate > 200) a->cfg.frame_rate = 200;
+                        machine_set_frame_rate(a->m, a->cfg.frame_rate);
+                        char v[32]; snprintf(v, sizeof v, "%g", a->cfg.frame_rate);
+                        ini_set(a->ini_path, "game", "frame_rate", v);
+                        char msg[64]; snprintf(msg, sizeof msg, "Game speed: %g frames/s in flight (saved)", a->cfg.frame_rate);
+                        set_status(a, msg);
+                    } else if (down) {
                         a->cfg.mips *= sc == SDL_SCANCODE_F12 ? 1.25 : 0.8;
                         if (a->cfg.mips < 0.5) a->cfg.mips = 0.5;
                         if (a->cfg.mips > 400) a->cfg.mips = 400;

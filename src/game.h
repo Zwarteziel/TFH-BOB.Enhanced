@@ -45,6 +45,11 @@ typedef struct GameInfo {
      * 0 = the core default (40). The 1988/1989 games run per frame, so their
      * speed follows the CPU speed: they get the speed of their machines. */
     double default_mips;
+    /* default frame_rate=: frames per second held in the 3D view (the CPU
+     * runs up to 3x faster in heavy scenes and waits in light ones), so a
+     * game that runs per frame keeps its speed when the screen gets busy;
+     * 0 = off */
+    double default_fps;
     /* 1 = the game calibrates the joystick at start (centre, upper left, lower
      * right, each confirmed with the button) and the core answers that for
      * the player; 0 = the game does not, and the stick is passed on as is */
