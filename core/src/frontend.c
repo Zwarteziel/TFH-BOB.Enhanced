@@ -70,6 +70,7 @@ static void config_defaults(Config *cfg) {
     strcpy(cfg->pad_lt, "MINUS");
     strcpy(cfg->pad_rt, "PLUS");
     cfg->monitor = -1;
+    if (GAME.default_mips > 0) cfg->mips = GAME.default_mips;
     if (GAME.defaults) GAME.defaults(cfg);
 }
 
@@ -109,11 +110,17 @@ static void config_write(const char *path, const Config *c) {
         "[game]\n"
         "; Folder with the original %s files. Empty = the folder this program is in.\n"
         "gamedir=%s\n"
-        "; Maximum emulated CPU speed in million instructions per second.\n"
-        "; 20 is roughly a fast 486; higher gives a smoother 3D view. The speed is\n"
-        "; lowered automatically when your PC cannot keep up.\n"
-        "mips=%g\n",
-        APP_NAME, GAME.original, c->gamedir, c->mips);
+        "; Emulated CPU speed in million instructions per second (Ctrl+F11 / Ctrl+F12\n"
+        "; adjust it and save it here). About 3 is a fast 286 AT (DOSBox's default\n"
+        "; of 3000 cycles), 20 a fast 486. The speed is lowered automatically when\n"
+        "; your PC cannot keep up.\n",
+        APP_NAME, GAME.original, c->gamedir);
+    if (GAME.default_mips > 0)
+        fprintf(f, "; This game runs per frame: a faster CPU makes the whole game faster, not\n"
+                   "; only smoother. Default for this game: %g\n", GAME.default_mips);
+    else
+        fprintf(f, "; Higher gives a smoother 3D view.\n");
+    fprintf(f, "mips=%g\n", c->mips);
     if (GAME.ini_write) GAME.ini_write(f, c);
     fprintf(f,
         "; Joystick: auto (on when a gamepad or joystick is connected at start, or\n"
@@ -263,7 +270,7 @@ static void config_load(Config *cfg, const char *path) {
         for (char *p = k; *p; p++) *p = (char)tolower((unsigned char)*p);
         if (!strcmp(section, "game")) {
             if (!strcmp(k, "gamedir")) snprintf(cfg->gamedir, sizeof cfg->gamedir, "%s", v);
-            else if (!strcmp(k, "mips")) { cfg->mips = atof(v); if (cfg->mips < 1) cfg->mips = 1; if (cfg->mips > 400) cfg->mips = 400; }
+            else if (!strcmp(k, "mips")) { cfg->mips = atof(v); if (cfg->mips < 0.5) cfg->mips = 0.5; if (cfg->mips > 400) cfg->mips = 400; }
             else if (GAME.ini_read && GAME.ini_read(cfg, k, v)) { /* game-specific */ }
             else if (!strcmp(k, "joystick")) cfg->joystick = !strcmp(v, "on") || !strcmp(v, "1") ? 1 : (!strcmp(v, "off") || !strcmp(v, "0") ? 0 : -1);
             else if (!strcmp(k, "sound")) cfg->sound = !SDL_strcasecmp(v, "sb") || !SDL_strcasecmp(v, "soundblaster") ? 2 : (!SDL_strcasecmp(v, "adlib") ? 1 : atoi(v));
@@ -505,7 +512,7 @@ static void update_title(App *a) {
     if (a->tempo > 0) n += snprintf(title + n, sizeof title - n, "  |  speed %.0f%%", a->tempo * 100);
     if (a->fps >= 0) n += snprintf(title + n, sizeof title - n, "  |  fps %.0f", a->fps);
     else n += snprintf(title + n, sizeof title - n, "  |  fps -");
-    n += snprintf(title + n, sizeof title - n, "  |  CPU %.0f MIPS", a->m ? a->m->ips : a->cfg.mips);
+    n += snprintf(title + n, sizeof title - n, "  |  CPU %.3g MIPS", a->m ? a->m->ips : a->cfg.mips);
     if (a->status[0]) snprintf(title + n, sizeof title - n, "  |  %s", a->status);
     SDL_SetWindowTitle(a->win, title);
 }
@@ -561,8 +568,8 @@ static void present_gl(App *a, const uint32_t *img, int w, int h) {
     }
     if (a->cfg.show_fps) {
         char txt[96];
-        if (a->fps >= 0) snprintf(txt, sizeof txt, "speed %.0f%%  fps %.0f  CPU %.0f MIPS", a->tempo * 100, a->fps, a->m->ips);
-        else snprintf(txt, sizeof txt, "speed %.0f%%  fps -  CPU %.0f MIPS", a->tempo * 100, a->m->ips);
+        if (a->fps >= 0) snprintf(txt, sizeof txt, "speed %.0f%%  fps %.0f  CPU %.3g MIPS", a->tempo * 100, a->fps, a->m->ips);
+        else snprintf(txt, sizeof txt, "speed %.0f%%  fps -  CPU %.3g MIPS", a->tempo * 100, a->m->ips);
         int ww, wh; crtgl_output_size(a->gl, &ww, &wh);
         int x = ww / 2 - (int)strlen(txt) * 8 - 8;
         gl_text_box(a, x, 4, txt, 0xFFA0FFA0u);
@@ -662,8 +669,8 @@ static void present(App *a) {
     }
     if (a->cfg.show_fps) {
         char txt[64];
-        if (a->fps >= 0) snprintf(txt, sizeof txt, "speed %.0f%%  fps %.0f  CPU %.0f MIPS", a->tempo * 100, a->fps, a->m->ips);
-        else snprintf(txt, sizeof txt, "speed %.0f%%  fps -  CPU %.0f MIPS", a->tempo * 100, a->m->ips);
+        if (a->fps >= 0) snprintf(txt, sizeof txt, "speed %.0f%%  fps %.0f  CPU %.3g MIPS", a->tempo * 100, a->fps, a->m->ips);
+        else snprintf(txt, sizeof txt, "speed %.0f%%  fps -  CPU %.3g MIPS", a->tempo * 100, a->m->ips);
         int ww, wh; SDL_GetRenderOutputSize(a->ren, &ww, &wh);
         float x = ww / 2.0f - strlen(txt) * 8 - 8;
         SDL_SetRenderScale(a->ren, 2, 2);
@@ -1282,6 +1289,9 @@ int main(int argc, char **argv) {
         size_t fl = strlen(first);
         while (fl && (first[fl - 1] == '\n' || first[fl - 1] == '\r')) first[--fl] = 0;
         if (exists && strcmp(first, want)) {
+            /* 0.1.0 of the Battlehawks and TFH ports wrote the core default
+             * mips=40, far too fast for these games */
+            if (GAME.default_mips > 0 && strstr(first, " v0.1.0 settings") && a->cfg.mips == 40) a->cfg.mips = GAME.default_mips;
             char bak[1300]; snprintf(bak, sizeof bak, "%s.bak", ini);
             remove(bak);
             rename(ini, bak);
@@ -1379,7 +1389,7 @@ int main(int argc, char **argv) {
     }
     if (GAME.startup_keys && !a->cfg.args[0]) {
         uint8_t codes[16] = {0};
-        GAME.startup_keys(&a->cfg, codes);
+        GAME.startup_keys(&a->cfg, a->game_joy, codes);
         if (codes[0]) machine_queue_keys(a->m, codes, GAME.startup_delay_ms);
     }
     if (a->gl) crtgl_set_monitor(a->gl, a->cfg.monitor < 0 ? GAME.ega_monitor : a->cfg.monitor);
@@ -1469,11 +1479,15 @@ int main(int argc, char **argv) {
                 if ((sc == SDL_SCANCODE_F11 || sc == SDL_SCANCODE_F12) && (e.key.mod & SDL_KMOD_CTRL)) {
                     if (down) {
                         a->cfg.mips *= sc == SDL_SCANCODE_F12 ? 1.25 : 0.8;
-                        if (a->cfg.mips < 2) a->cfg.mips = 2;
+                        if (a->cfg.mips < 0.5) a->cfg.mips = 0.5;
                         if (a->cfg.mips > 400) a->cfg.mips = 400;
+                        a->cfg.mips = a->cfg.mips < 10 ? SDL_round(a->cfg.mips * 10) / 10 : SDL_round(a->cfg.mips);
                         a->m->ips = a->cfg.mips;
-                        char msg[64]; snprintf(msg, sizeof msg, "CPU speed limit: %.0f MIPS", a->cfg.mips);
+                        char v[32]; snprintf(v, sizeof v, "%g", a->cfg.mips);
+                        ini_set(a->ini_path, "game", "mips", v);
+                        char msg[64]; snprintf(msg, sizeof msg, "CPU speed: %g MIPS (saved)", a->cfg.mips);
                         set_status(a, msg);
+                        update_title(a);
                     }
                     break;
                 }

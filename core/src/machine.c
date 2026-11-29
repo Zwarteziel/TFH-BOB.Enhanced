@@ -542,6 +542,7 @@ int machine_mouse_active(Machine *m) { return m->time_us - m->mouse_last_poll_us
 static void joy_autocal_update(Machine *m) {
     static const float tx[3] = {0, -1, 1}, ty[3] = {0, -1, 1};
     if (!m->joy_autocal || m->joy_cal_step >= 9 || !m->joy_triggers) return;
+    if (m->su_i < m->su_n) return; /* start-up keys first */
     int target = m->joy_cal_step / 3, phase = m->joy_cal_step % 3;
     double el = m->time_us - m->joy_cal_t;
     uint64_t polls = m->joy_triggers - m->joy_cal_trig;
@@ -598,7 +599,11 @@ static void service_startup_keys(Machine *m) {
     if (m->su_i >= m->su_n || m->time_us < m->su_next_us) return;
     machine_key(m, m->su_codes[m->su_i], 0, !m->su_down);
     if (!m->su_down) { m->su_down = 1; m->su_next_us = m->time_us + 80000.0; }
-    else { m->su_down = 0; m->su_i++; m->su_next_us = m->time_us + 300000.0; }
+    else {
+        m->su_down = 0; m->su_i++; m->su_next_us = m->time_us + 300000.0;
+        /* the joystick calibration the keys lead to is answered from here on */
+        if (m->su_i >= m->su_n) { m->joy_cal_step = 0; m->joy_cal_t = m->time_us; m->joy_cal_trig = m->joy_triggers; }
+    }
 }
 
 void machine_run(Machine *m, double us) {
@@ -781,7 +786,7 @@ Machine *machine_create(const char *gamedir, const char *exe, const char *args) 
     m->pit_rw[0] = 3; m->pit_mode[0] = 3;
     m->next_irq0_us = pit_period_us(m, 0);
     m->joy_axis[2] = m->joy_axis[3] = -2.0f; /* second stick absent */
-    m->joy_autocal = 1;
+    m->joy_autocal = GAME.joy_autocal;
     m->typ_rate_hz = 30.0;
     m->typ_delay_us = 250000.0;
     m->mouse_present = 1;
