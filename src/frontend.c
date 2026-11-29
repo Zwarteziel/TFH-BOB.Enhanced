@@ -857,12 +857,15 @@ static void key_note(App *a, int xt);
  * flight. A release must go where the press went: leaving the map with A used
  * to leave the mouse button held (or the joystick button), and the aircraft
  * kept firing back in the cockpit. */
+/* in a menu where the gamepad and flight stick drive the mouse pointer */
+static int pointer_menu(App *a) { return !GAME.menu_joystick && !machine_in_3d(a->m); }
+
 static void pad_button(App *a, int btn, int down) {
     if (btn < 0 || btn >= 32) return;
     int route;
     if (down) {
         if (a->pad_route[btn]) return; /* already held */
-        route = (!machine_in_3d(a->m) && (btn == SDL_GAMEPAD_BUTTON_SOUTH || btn == SDL_GAMEPAD_BUTTON_EAST)) ? 1 : 2;
+        route = (pointer_menu(a) && (btn == SDL_GAMEPAD_BUTTON_SOUTH || btn == SDL_GAMEPAD_BUTTON_EAST)) ? 1 : 2;
         a->pad_route[btn] = (uint8_t)route;
     } else {
         route = a->pad_route[btn];
@@ -943,7 +946,7 @@ static void poll_gamepad(App *a, double now_ms) {
     if (!a->pad) return;
     float x = axis(a, SDL_GAMEPAD_AXIS_LEFTX), y = axis(a, SDL_GAMEPAD_AXIS_LEFTY);
     int menu = !machine_in_3d(a->m);
-    if (menu) {
+    if (pointer_menu(a)) {
         /* in menus the left stick drives the mouse pointer */
         a->mouse_fx += x * 4.0f; a->mouse_fy += y * 3.0f;
         int dx = (int)a->mouse_fx, dy = (int)a->mouse_fy;
@@ -1097,7 +1100,7 @@ static void stick_button(App *a, int b, int down) {
     int route;
     if (down) {
         if (a->stk_route[b]) return;
-        route = (!machine_in_3d(a->m) && b < 2) ? 1 : 2;
+        route = (pointer_menu(a) && b < 2) ? 1 : 2;
         a->stk_route[b] = (uint8_t)route;
     } else {
         route = a->stk_route[b];
@@ -1183,7 +1186,7 @@ static void poll_stick(App *a, double now_ms) {
     if (!a->stick) return;
     int menu = !machine_in_3d(a->m);
     float x = stk_axis(a, a->cfg.stk_ax_x), y = stk_axis(a, a->cfg.stk_ax_y);
-    if (menu) {
+    if (pointer_menu(a)) {
         a->mouse_fx += x * 4.0f; a->mouse_fy += y * 3.0f;
         int dx = (int)a->mouse_fx, dy = (int)a->mouse_fy;
         a->mouse_fx -= dx; a->mouse_fy -= dy;
@@ -1232,7 +1235,7 @@ static void update_stick(App *a, double dt) {
     if (a->stk_ok) { x += a->stk_x; y += a->stk_y; }
     if (x > 1) x = 1; if (x < -1) x = -1;
     if (y > 1) y = 1; if (y < -1) y = -1;
-    if (!machine_in_3d(a->m)) { x = 0; y = 0; }
+    if (pointer_menu(a)) { x = 0; y = 0; }
     machine_joystick(a->m, x, y, -2, -2, a->joy_buttons);
 }
 

@@ -620,7 +620,13 @@ static void service_startup_keys(Machine *m) {
 }
 
 void machine_run(Machine *m, double us) {
-    double end = m->time_us + us;
+    /* The end is counted from where the previous call should have ended, not
+     * from where it did: a CPU slice can run a little past its end, and
+     * without this those overshoots added up (about 3% at 3 MIPS), so the
+     * emulation ran ahead of real time. At most 50 ms is made up. */
+    if (m->run_target_us < m->time_us - 50000.0) m->run_target_us = m->time_us - 50000.0;
+    m->run_target_us += us;
+    double end = m->run_target_us;
     CPU *c = &m->cpu;
     while (m->time_us < end && !m->exited) {
         service_startup_keys(m);

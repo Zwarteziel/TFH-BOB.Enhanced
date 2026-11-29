@@ -49,6 +49,11 @@ typedef struct GameInfo {
      * right, each confirmed with the button) and the core answers that for
      * the player; 0 = the game does not, and the stick is passed on as is */
     int joy_autocal;
+    /* 1 = the game's menus are driven by the joystick (move to step through
+     * the choices, button to select): in menus the gamepad and flight stick
+     * go to the joystick port, as in flight. 0 = in menus they drive the
+     * mouse pointer and buttons 1/2 click (games with a pointer). */
+    int menu_joystick;
 
     void (*defaults)(Config *c);
     /* game-specific lines of the [game] section of the ini file */
