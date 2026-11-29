@@ -1505,7 +1505,7 @@ int main(int argc, char **argv) {
                         machine_set_frame_rate(a->m, a->cfg.frame_rate);
                         char v[32]; snprintf(v, sizeof v, "%g", a->cfg.frame_rate);
                         ini_set(a->ini_path, "game", "frame_rate", v);
-                        char msg[64]; snprintf(msg, sizeof msg, "Game speed: %g frames/s in flight (saved)", a->cfg.frame_rate);
+                        char msg[64]; snprintf(msg, sizeof msg, "Frame rate in flight: %g/s (saved)", a->cfg.frame_rate);
                         set_status(a, msg);
                     } else if (down) {
                         a->cfg.mips *= sc == SDL_SCANCODE_F12 ? 1.25 : 0.8;
