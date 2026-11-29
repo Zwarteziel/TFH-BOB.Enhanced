@@ -86,6 +86,8 @@ static uint16_t pit_count(Machine *m, int ch) {
     return (uint16_t)v;
 }
 
+static void opl_sync(Machine *m);
+
 static void pit_write(Machine *m, int port, uint8_t v) {
     if (port == 0x43) {
         int ch = v >> 6;
@@ -99,6 +101,7 @@ static void pit_write(Machine *m, int port, uint8_t v) {
         return;
     }
     int ch = port - 0x40;
+    if (ch == 2) opl_sync(m); /* the sound so far still has the old pitch */
     switch (m->pit_rw[ch]) {
     case 1: m->pit_reload[ch] = v; break;
     case 2: m->pit_reload[ch] = (uint16_t)(v << 8); break;
@@ -138,11 +141,21 @@ static void opl_sync(Machine *m) {
         uint32_t used = m->audio_wpos - m->audio_rpos;
         if (used >= AUDIO_RING) m->audio_rpos++; /* overrun: drop oldest */
         uint32_t i = (m->audio_wpos % AUDIO_RING) * 2;
-        int spk = 0;
-        if (m->spk_on) {
-            double f = PIT_HZ / (m->pit_reload[2] ? m->pit_reload[2] : 65536);
-            spk = fmod(m->audio_gen_pos * f / m->audio_rate, 1.0) < 0.5 ? 3000 : -3000;
+        /* PC speaker: PIT channel 2 square wave. The phase is accumulated,
+         * so a new count only changes the pitch from here on (games such as
+         * Battlehawks change it 237 times a second for the engine sound;
+         * a phase computed from the absolute time jumped at every change and
+         * buzzed). Each sample is the average of 8 sub-samples, which takes
+         * the edge off the aliasing of the hard square wave. */
+        double f = PIT_HZ / (m->pit_reload[2] ? m->pit_reload[2] : 65536);
+        double step = f / m->audio_rate / 8.0;
+        int hi = 0;
+        for (int k = 0; k < 8; k++) {
+            m->spk_phase += step;
+            if (m->spk_phase >= 1.0) m->spk_phase -= floor(m->spk_phase);
+            hi += m->spk_phase < 0.5;
         }
+        int spk = m->spk_on ? (hi * 2 - 8) * 3000 / 8 : 0;
         int l = s[0] + spk, r = s[1] + spk;
         if (l > 32767) l = 32767; if (l < -32768) l = -32768;
         if (r > 32767) r = 32767; if (r < -32768) r = -32768;

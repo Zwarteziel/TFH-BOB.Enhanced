@@ -90,6 +90,7 @@ typedef struct Machine {
     double audio_gen_pos;    /* samples generated (fractional bookkeeping) */
     /* PC speaker */
     int spk_on;
+    double spk_phase;        /* phase of the PIT channel 2 square wave, 0..1 */
 
     /* DOS */
     FILE *files[MAX_FILES];
