@@ -54,7 +54,35 @@ static int match(const uint8_t *p, const uint16_t *sig, size_t n) {
     return 1;
 }
 
+/* Speed compensation. At start TFH times 5000 calls of a routine against its
+ * 236.7 Hz timer and keeps 500 / ticks in a word of its data (1.0: DS:AC32,
+ * 1.1: DS:AC52; minimum 3): an estimate of the frame rate. Everything moves
+ * by (its speed) / (that estimate) per frame, so the game keeps real time on
+ * any PC. With frame_rate set, the frame rate no longer follows the CPU
+ * speed the game measured (mips=10 gave 83 and a game 3x too slow at 30
+ * frames per second), so the estimate is set to the frame rate held. The
+ * word is found through the code that stores it. */
+static const uint16_t sig_est[] = {0x89, 0x46, 0xF8, 0x3D, 0x03, 0x00, 0x76, 0x06, 0xA3, W, W, 0xEB, 0x07, 0x90, 0xC7, 0x06};
+static uint16_t est_off;
+
+static int match(const uint8_t *p, const uint16_t *sig, size_t n);
+
+static void frame_estimate(Machine *m) {
+    if (m->pace_fps <= 0 || !machine_in_3d(m) || !m->present_ds) return;
+    size_t n = sizeof sig_est / 2;
+    if (!est_off)
+        for (uint32_t a = 0x500; a < 0xA0000 - n; a++)
+            if (m->mem[a] == 0x89 && match(m->mem + a, sig_est, n)) { est_off = (uint16_t)(m->mem[a + 9] | m->mem[a + 10] << 8); break; }
+    if (!est_off) return;
+    uint32_t lin = ((uint32_t)m->present_ds << 4) + est_off;
+    int want = (int)(m->pace_fps + 0.5);
+    int cur = m->mem[lin] | m->mem[lin + 1] << 8;
+    if (cur < 3 || cur > 400) return; /* not the word we expect: leave it */
+    if (cur != want) { m->mem[lin] = (uint8_t)want; m->mem[lin + 1] = (uint8_t)(want >> 8); }
+}
+
 static void scan(Machine *m) {
+    frame_estimate(m);
     int vga = m->vmode == 0x13;
     const uint16_t *sig = vga ? sig_vga : sig_ega;
     size_t n = vga ? sizeof sig_vga / 2 : sizeof sig_ega / 2;
