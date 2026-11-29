@@ -170,6 +170,8 @@ int main(int argc, char **argv) {
                 int dx, dy; sscanf(e->arg, "%d %d", &dx, &dy); machine_mouse_move(m, dx, dy);
             } else if (!strcmp(e->cmd, "dump")) {
                 FILE *df = fopen(e->arg, "wb"); fwrite(m->mem, 1, 0x100000, df); fclose(df);
+            } else if (!strcmp(e->cmd, "poke")) {   /* poke <linear hex> <word hex> */
+                unsigned a, v; sscanf(e->arg, "%x %x", &a, &v); m->mem[a] = v & 0xFF; m->mem[a + 1] = v >> 8;
             } else if (!strcmp(e->cmd, "mickey")) {
                 int dx, dy; sscanf(e->arg, "%d %d", &dx, &dy); m->mouse_mickey_x += dx; m->mouse_mickey_y += dy;
             }
