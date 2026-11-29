@@ -91,6 +91,8 @@ typedef struct Machine {
     /* PC speaker */
     int spk_on;
     double spk_phase;        /* phase of the PIT channel 2 square wave, 0..1 */
+    int spk_mode;            /* 0 = PC speaker, 1 = speaker tones played on AdLib channel 9 */
+    int spk_opl_ready, spk_opl_on, spk_opl_fb; /* instrument loaded, key on, block/fnum sent */
     double run_target_us;    /* where machine_run should have ended (see there) */
 
     /* DOS */
@@ -152,6 +154,11 @@ void machine_joystick(Machine *m, float x, float y, float x2, float y2, int butt
 int machine_render(Machine *m, uint32_t *rgba, int *w, int *h);
 /* pull audio frames (stereo s16); returns frames written */
 int machine_audio_pull(Machine *m, int16_t *out, int frames);
+/* 0 = PC speaker as on the original PC; 1 = the tones the game sends to the
+ * speaker are played with an FM instrument on the last AdLib channel (for
+ * games without AdLib support; the game's own AdLib use is not touched,
+ * but such games rarely use the speaker at the same time) */
+void machine_set_speaker_mode(Machine *m, int mode);
 
 void machine_logf(Machine *m, int level, const char *fmt, ...);
 /* 1 while the game is using the mouse (menus, map), 0 in flight */
