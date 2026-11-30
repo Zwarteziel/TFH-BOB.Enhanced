@@ -30,6 +30,7 @@ typedef struct Machine {
     double pace_fps, pace_boost, ips_run, pace_next_us, pace_until;
     int pace_stall; uint32_t pace_lin; uint16_t pace_sp;
     uint64_t pace_waits, pace_late;
+    int post_fx;             /* GAME.post_render on */
     uint16_t present_ds;     /* DS at the last call of the frame-present routine (the game's data) */
     double slice_t0;         /* time at start of the current CPU slice */
     uint64_t slice_ic0;

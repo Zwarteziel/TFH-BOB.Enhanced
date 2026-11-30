@@ -92,6 +92,7 @@ int main(int argc, char **argv) {
     if (getenv("LWAC_WAV")) { wav = fopen(getenv("LWAC_WAV"), "wb"); machine_set_audio_rate(m, 44100); fseek(wav, 44, SEEK_SET); }
     if (getenv("LWAC_SPEAKER") && !strcmp(getenv("LWAC_SPEAKER"), "adlib")) machine_set_speaker_mode(m, 1);
     if (getenv("LWAC_SPEAKER") && !strcmp(getenv("LWAC_SPEAKER"), "tandy")) machine_set_speaker_mode(m, 2);
+    if (getenv("LWAC_SKY")) m->post_fx = atoi(getenv("LWAC_SKY"));
     if (getenv("LWAC_FPS")) machine_set_frame_rate(m, atof(getenv("LWAC_FPS")));
     Ev ev[512]; int nev = 0;
     FILE *sf = fopen(argv[3], "r");

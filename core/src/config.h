@@ -32,6 +32,7 @@ typedef struct Config {
     int shader;          /* SHADER_* (crt_gl.h) */
     int monitor;         /* -1 auto (as the game), 0 VGA monitor, 1 EGA monitor */
     int renderer_sdl;    /* 1 = SDL renderer (no shaders) */
+    int sky_bands;       /* GameInfo.post_render on (e.g. bands of colour in the sky) */
     int hires;           /* experimental high-resolution 3D view: 0 off, 2..4 = factor */
     char pad[32][32];    /* gamepad button mapping strings, by SDL_GamepadButton */
     char pad_lt[32], pad_rt[32];
