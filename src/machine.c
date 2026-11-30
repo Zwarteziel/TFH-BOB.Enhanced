@@ -606,6 +606,7 @@ int machine_render(Machine *m, uint32_t *rgba, int *w, int *h) {
                     rgba[y * 320 + x] = m->palette_rgba[m->vram[(x & 3) * 65536 + off] & m->dac_mask];
                 }
         }
+        if (m->post_fx && GAME.post_render && machine_in_3d(m)) GAME.post_render(m, rgba, *w, *h);
         return 1;
     }
     if (m->vmode == 0x0D || m->vmode == 0x0E || m->vmode == 0x10 || m->vmode == 0x12) {
@@ -622,6 +623,7 @@ int machine_render(Machine *m, uint32_t *rgba, int *w, int *h) {
                 uint8_t dacidx = m->attr[ci & 15] & 0x3F;
                 rgba[y * W + x] = m->palette_rgba[dacidx];
             }
+        if (m->post_fx && GAME.post_render && machine_in_3d(m)) GAME.post_render(m, rgba, *w, *h);
         return 1;
     }
     /* text mode 80x25 rendered with 8x8 font -> 640x200 */

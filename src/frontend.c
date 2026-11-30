@@ -72,6 +72,7 @@ static void config_defaults(Config *cfg) {
     cfg->monitor = -1;
     if (GAME.default_mips > 0) cfg->mips = GAME.default_mips;
     cfg->frame_rate = GAME.default_fps;
+    cfg->sky_bands = 1;
     if (GAME.defaults) GAME.defaults(cfg);
 }
 
@@ -203,6 +204,7 @@ static void config_write(const char *path, const Config *c) {
         c->scale_mode == 0 ? "nearest" : (c->scale_mode == 1 ? "linear" : "sharp"),
         c->aspect, c->integer_only, c->mouse_speed, c->show_fps);
     if (GAME.view) fprintf(f, "%shires=%d\n", GAME.view_help ? GAME.view_help : "", c->hires);
+    if (GAME.post_render) fprintf(f, "%ssky_bands=%d\n", GAME.post_help ? GAME.post_help : "", c->sky_bands);
     fprintf(f, "\n");
     fprintf(f,
         "[gamepad]\n"
@@ -306,6 +308,7 @@ static void config_load(Config *cfg, const char *path) {
             else if (!strcmp(k, "integer")) cfg->integer_only = atoi(v);
             else if (!strcmp(k, "mouse_speed")) cfg->mouse_speed = (float)atof(v);
             else if (!strcmp(k, "show_fps")) cfg->show_fps = atoi(v);
+            else if (!strcmp(k, "sky_bands")) cfg->sky_bands = atoi(v);
             else if (!strcmp(k, "shader")) cfg->shader = shader_from_str(v);
             else if (!strcmp(k, "monitor")) cfg->monitor = !SDL_strcasecmp(v, "ega") ? 1 : (!SDL_strcasecmp(v, "vga") ? 0 : -1);
             else if (!strcmp(k, "renderer")) cfg->renderer_sdl = !SDL_strcasecmp(v, "sdl");
@@ -1413,6 +1416,7 @@ int main(int argc, char **argv) {
     if (a->gl) crtgl_set_monitor(a->gl, a->cfg.monitor < 0 ? GAME.ega_monitor : a->cfg.monitor);
     a->m->ips = a->cfg.mips;
     machine_set_frame_rate(a->m, a->cfg.frame_rate);
+    a->m->post_fx = a->cfg.sky_bands;
     a->m->typ_rate_hz = a->cfg.key_rate;
     a->m->typ_delay_us = a->cfg.key_delay * 1000.0;
     a->frame = calloc(640 * 480, 4);

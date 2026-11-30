@@ -78,6 +78,10 @@ typedef struct GameInfo {
 
     /* machine hooks */
     void (*scan)(struct Machine *m);    /* about once per emulated second */
+    /* touches up the finished picture of the 3D view (0xAABBGGRR pixels),
+     * when Machine.post_fx is on (ini sky_bands=1); NULL = none */
+    void (*post_render)(struct Machine *m, uint32_t *rgba, int w, int h);
+    const char *post_help;   /* ini comment for sky_bands= */
     int (*throttle)(struct Machine *m); /* player's throttle 0-255 as the game holds it, or -1 */
     const GameView *view;               /* NULL: no high-resolution 3D view */
     const char *view_help;              /* ini comment lines for hires= (with "; ") */
