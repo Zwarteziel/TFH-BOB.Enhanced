@@ -13,7 +13,7 @@ Works with version 1.0 (October 1989) and the 1.1 update (July 1990). The progra
 
 ## Sky
 
-TFH paints its whole sky in one colour. Bands of colour as in SWOTL are added in the flight view: light at the horizon, deeper blue higher up, turning with the horizon when you bank or roll. In the forward view the horizon follows from the plane's pitch and roll as the game holds them, so the bands stay right in a roll and when the horizon is out of the picture; in the side and rear views it is found in the picture, where the sky meets sea or land. Only the picture is changed, not the game. VGA only; `sky_bands=0` in the ini file gives the original sky.
+TFH paints its whole sky in one colour. Bands of colour as in SWOTL are added in the flight view: light at the horizon, deeper blue higher up, turning with the horizon when you bank or roll. In the forward view the horizon follows from the plane's pitch and roll as the game holds them for the frame on the screen, so the bands stay right in a roll and when the horizon is out of the picture; in the side and rear views (keypad 1-7 and 9) it is found in the picture, where the sky meets sea or land. Only the picture is changed, not the game. VGA only; `sky_bands=0` in the ini file gives the original sky.
 
 ## Speed
 

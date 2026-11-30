@@ -126,11 +126,14 @@ static void frame_estimate(Machine *m) {
  * code). A line through the screen follows from those with the game's
  * projection, measured on 60 frames of a flight: centre 158.4,65.1, scale
  * -127.3 / -113.0 pixels, camera 3.9 degrees down (median error 1.2 pixels).
- * That holds for the forward view. In the other views (left, right, back) the
- * horizon is where it is in the picture: where the sky colour meets sea or
- * land, a line is fitted, and when that line is clearly not the forward one
- * the picture wins (and is kept for half a second when the horizon leaves
- * the picture). Only the picture changes, not the game. */
+ * Pitch and roll are noted when the game presents a frame (frame_shown), so
+ * the bands belong to the frame on the screen, not to the one being drawn.
+ * That holds for the forward view. The other views (keypad 1-9 but 8, while
+ * held; the game keeps the key in a word, 1.0 DS:C4CA, found through the code
+ * that picks the view) show the horizon elsewhere: there it is taken from
+ * the picture, where the sky colour meets sea or land (and kept for half a
+ * second when it leaves the picture). Only the picture changes, not the
+ * game. */
 #define SKY_RGBA 0xFFFFD351u /* R 81, G 211, B 255 */
 static const uint32_t sky_band[] = {0xFFFFE896u, 0xFFFFDE75u, SKY_RGBA, 0xFFF6BA3Cu, 0xFFE8A02Cu, 0xFFD68620u, 0xFFC26E18u};
 #define SKY_BANDS (int)(sizeof sky_band / sizeof sky_band[0])
@@ -144,6 +147,45 @@ static const uint16_t sig_att[] = {0xD1, 0xE7, 0x8B, 0x85, W, W, 0xA3, W, W, 0x8
     0x8B, 0x85, W, W, 0xF7, 0xD8, 0xA3, W, W};
 static uint32_t att_code;
 static uint16_t att_pitch, att_roll;
+static const uint16_t sig_view[] = {0x83, 0x3E, W, W, 0x01, 0x74, 0x15, 0x83, 0x3E, W, W, 0x37, 0x74, 0x0E, 0x83, 0x3E, W, W, 0x31, 0x74, 0x07, 0x83, 0x3E, W, W, 0x34};
+static uint32_t view_code;
+static uint16_t view_key;
+static int shown_ok, shown_view; static int16_t shown_pitch, shown_roll; /* noted at the last present */
+
+static void find_attitude(Machine *m) {
+    size_t n = sizeof sig_att / 2, nv = sizeof sig_view / 2;
+    if (!att_code || !match(m->mem + att_code, sig_att, n)) {
+        att_code = 0;
+        for (uint32_t a = 0x500; a < 0xA0000 - n; a++)
+            if (m->mem[a] == 0xD1 && match(m->mem + a, sig_att, n)) {
+                att_code = a;
+                att_pitch = (uint16_t)(m->mem[a + 14] | m->mem[a + 15] << 8);
+                att_roll = (uint16_t)(m->mem[a + 23] | m->mem[a + 24] << 8);
+                break;
+            }
+    }
+    if (!view_code || !match(m->mem + view_code, sig_view, nv)) {
+        view_code = 0;
+        for (uint32_t a = 0x500; a < 0xA0000 - nv; a++)
+            if (m->mem[a] == 0x83 && match(m->mem + a, sig_view, nv)) {
+                view_code = a; view_key = (uint16_t)(m->mem[a + 2] | m->mem[a + 3] << 8);
+                break;
+            }
+    }
+}
+
+static void frame_shown(Machine *m) {
+    static int tries;
+    if (!m->post_fx) return;
+    if ((!att_code || !view_code) && (tries++ & 63) == 0) find_attitude(m);  /* not every frame */
+    shown_ok = att_code && view_code && m->present_ds;
+    if (!shown_ok) return;
+    const uint8_t *ds = m->mem + ((uint32_t)m->present_ds << 4);
+    shown_pitch = (int16_t)((ds[att_pitch] | ds[att_pitch + 1] << 8) - 16384);
+    shown_roll = (int16_t)(ds[att_roll] | ds[att_roll + 1] << 8);
+    int key = ds[view_key] | ds[view_key + 1] << 8;
+    shown_view = key >= '1' && key <= '9' && key != '8';
+}
 
 static int is_ground(uint32_t c) {
     int r = c & 0xFF, g = c >> 8 & 0xFF, b = c >> 16 & 0xFF;
@@ -154,23 +196,9 @@ static int is_ground(uint32_t c) {
 typedef struct { double a, b, c; } Line;
 
 static int attitude_line(Machine *m, Line *l) {
-    size_t n = sizeof sig_att / 2;
-    if (!att_code || !match(m->mem + att_code, sig_att, n)) {
-        att_code = 0;
-        for (uint32_t a = 0x500; a < 0xA0000 - n; a++)
-            if (m->mem[a] == 0xD1 && match(m->mem + a, sig_att, n)) {
-                att_code = a;
-                att_pitch = (uint16_t)(m->mem[a + 14] | m->mem[a + 15] << 8);
-                att_roll = (uint16_t)(m->mem[a + 23] | m->mem[a + 24] << 8);
-                break;
-            }
-        if (!att_code) return 0;
-    }
-    if (!m->present_ds) return 0;
-    const uint8_t *ds = m->mem + ((uint32_t)m->present_ds << 4);
-    int16_t pitch = (int16_t)((ds[att_pitch] | ds[att_pitch + 1] << 8) - 16384);
-    int16_t roll = (int16_t)(ds[att_roll] | ds[att_roll + 1] << 8);
-    double u = 6.283185307179586 / 65536, ph = roll * u, th = pitch * u + CAM_TILT;
+    (void)m;
+    if (!shown_ok) return 0;
+    double u = 6.283185307179586 / 65536, ph = shown_roll * u, th = shown_pitch * u + CAM_TILT;
     /* cos th (sin ph (x-cx)/fx + cos ph (y-cy)/fy) - sin th > 0 is sky */
     double a = cos(th) * sin(ph) / CAM_FX, b = cos(th) * cos(ph) / CAM_FY;
     double c = -a * CAM_CX - b * CAM_CY - sin(th);
@@ -195,11 +223,10 @@ static void sky_bands(Machine *m, uint32_t *px, int w, int h) {
             if ((a == SKY_RGBA && is_ground(b)) || (is_ground(a) && b == SKY_RGBA)) { hx[nh] = x; hy[nh] = y - 0.5; nh++; break; }
         }
     Line att, use;
-    int have_att = attitude_line(m, &att), from_pic = 0;
-    if (nh >= 8) {
-        int off = 0;   /* points off the forward-view horizon */
-        if (have_att) for (int i = 0; i < nh; i++) off += fabs(att.a * hx[i] + att.b * hy[i] + att.c) > 6;
-        if (!have_att || off * 2 > nh) {
+    int have_att = attitude_line(m, &att) && !shown_view, from_pic = 0;
+    if (have_att) pic_t = -1e9;   /* forward view: the attitude decides */
+    else if (nh >= 8) {
+        {
             /* not the forward view (or no attitude): fit the picture */
             double k = 0, c = 0;
             for (int pass = 0; pass < 2; pass++) {
@@ -220,10 +247,10 @@ static void sky_bands(Machine *m, uint32_t *px, int w, int h) {
             if (sum < 0) { pic.a = -pic.a; pic.b = -pic.b; pic.c = -pic.c; }
             pic_t = m->time_us;
             from_pic = 1;
-        } else pic_t = -1e9;   /* forward view */
+        }
     }
-    if (from_pic || (m->time_us - pic_t < 500000.0)) use = pic;
-    else if (have_att) use = att;
+    if (have_att) use = att;
+    else if (from_pic || (m->time_us - pic_t < 500000.0)) use = pic;
     else { use.a = use.b = 0; use.c = 1e9; }  /* nothing known: top band */
     for (int y = 0; y < h; y++) {
         uint32_t *row = px + y * w;
@@ -278,5 +305,6 @@ const GameInfo GAME = {
     .joy_autocal = 1,
     .scan = scan,
     .post_render = sky_bands,
+    .frame_shown = frame_shown,
     .post_help = "; Bands of colour in the sky in the flight view, as in SWOTL (VGA only):\n; 1 = on, 0 = the game's single sky colour\n",
 };
