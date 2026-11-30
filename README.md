@@ -11,6 +11,10 @@ Early test version (0.1.x). It uses the shared core of [Lucasfilm WW2 Air Combat
 
 Works with version 1.0 (October 1989) and the 1.1 update (July 1990). The program answers the game's joystick question and calibration for you.
 
+## Sky
+
+TFH paints its whole sky in one colour. SWOTL Enhanced-style bands of colour are added in the flight view: light at the horizon, deeper blue higher up, turning with the horizon when you bank. The horizon is found in every frame where the sky meets sea or land; only the picture is changed, not the game. VGA only; `sky_bands=0` in the ini file gives the original sky.
+
 ## Speed
 
 These games run per frame: on a faster computer the whole game runs faster, not only more smoothly. The emulated CPU therefore starts at the speed of a fast 286 AT (`mips=3` in the ini file, about DOSBox's default of 3000 cycles). The title bar shows the current CPU speed.

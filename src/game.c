@@ -9,6 +9,7 @@
 #include <string.h>
 #include <strings.h>
 #include <stdlib.h>
+#include <math.h>
 #include "game.h"
 #include "machine.h"
 
@@ -114,6 +115,75 @@ static void frame_estimate(Machine *m) {
     if (cur != want) { m->mem[lin] = (uint8_t)want; m->mem[lin + 1] = (uint8_t)(want >> 8); }
 }
 
+/* Bands of colour in the sky (sky_bands=1), as SWOTL has them: the game
+ * paints its whole sky in one colour (VGA 20,52,63, used for nothing else).
+ * Each frame the horizon is found where that colour meets sea or land, a
+ * straight line is fitted through it, and every sky pixel gets a shade by
+ * its distance from that line: light at the horizon, deeper blue above, in
+ * steps of 7 pixels. With no horizon in view the last line is kept for half
+ * a second (it is just out of the picture); after that the sky is the top
+ * band. Only the picture changes, not the game. */
+#define SKY_RGBA 0xFFFFD351u /* R 81, G 211, B 255 */
+static const uint32_t sky_band[] = {0xFFFFE896u, 0xFFFFDE75u, SKY_RGBA, 0xFFF6BA3Cu, 0xFFE8A02Cu, 0xFFD68620u, 0xFFC26E18u};
+#define SKY_BANDS (int)(sizeof sky_band / sizeof sky_band[0])
+
+static int is_ground(uint32_t c) {
+    int r = c & 0xFF, g = c >> 8 & 0xFF, b = c >> 16 & 0xFF;
+    return (b > 120 && r < 100 && g < 100) || (g > r + 20 && g > b + 20);
+}
+
+static void sky_bands(Machine *m, uint32_t *px, int w, int h) {
+    static double line_k, line_c, line_s, line_t = -1e9; /* y = k x + c; s = side of the sky */
+    if (w != 320) return;                                /* VGA only */
+    double sx = 0, sy = 0, sxx = 0, sxy = 0; int n = 0;
+    static int hx[160]; static double hy[160];
+    int nh = 0, nsky = 0;
+    for (int x = 0; x < w; x += 2) {
+        for (int y = 1; y < h; y++) {
+            uint32_t a = px[(y - 1) * w + x], b = px[y * w + x];
+            if ((a == SKY_RGBA && is_ground(b)) || (is_ground(a) && b == SKY_RGBA)) {
+                hx[nh] = x; hy[nh] = y - 0.5; nh++;
+                break;
+            }
+        }
+    }
+    for (int i = 0; i < w * h; i += 7) nsky += px[i] == SKY_RGBA;
+    if (!nsky) return;
+    if (nh >= 8) {
+        for (int pass = 0; pass < 2; pass++) {
+            sx = sy = sxx = sxy = 0; n = 0;
+            for (int i = 0; i < nh; i++) {
+                if (pass && fabs(hy[i] - (line_k * hx[i] + line_c)) > 3) continue;
+                sx += hx[i]; sy += hy[i]; sxx += (double)hx[i] * hx[i]; sxy += hx[i] * hy[i]; n++;
+            }
+            if (n < 6 || sxx * n - sx * sx == 0) break;
+            line_k = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+            line_c = (sy - line_k * sx) / n;
+            line_t = m->time_us;
+        }
+        /* which side of the line is sky: the side most sky pixels are on */
+        double sum = 0;
+        for (int i = 0; i < w * h; i += 13)
+            if (px[i] == SKY_RGBA) sum += (i / w) - (line_k * (i % w) + line_c) < 0 ? -1 : 1;
+        line_s = sum < 0 ? -1 : 1;
+    }
+    int have = m->time_us - line_t < 500000.0;
+    double norm = 1.0 / sqrt(1 + line_k * line_k);
+    for (int y = 0; y < h; y++) {
+        uint32_t *row = px + y * w;
+        for (int x = 0; x < w; x++) {
+            if (row[x] != SKY_RGBA) continue;
+            int band = SKY_BANDS - 1;
+            if (have) {
+                double d = (y - (line_k * x + line_c)) * norm * line_s;
+                band = d <= 0 ? 0 : (int)(d / 7.0);
+                if (band >= SKY_BANDS) band = SKY_BANDS - 1;
+            }
+            row[x] = sky_band[band];
+        }
+    }
+}
+
 static void scan(Machine *m) {
     frame_estimate(m);
     int vga = m->vmode == 0x13;
@@ -153,4 +223,6 @@ const GameInfo GAME = {
     .startup_delay_ms = 3000,
     .joy_autocal = 1,
     .scan = scan,
+    .post_render = sky_bands,
+    .post_help = "; Bands of colour in the sky in the flight view, as in SWOTL (VGA only):\n; 1 = on, 0 = the game's single sky colour\n",
 };
