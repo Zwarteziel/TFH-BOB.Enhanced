@@ -58,24 +58,57 @@ static int match(const uint8_t *p, const uint16_t *sig, size_t n) {
  * 236.7 Hz timer and keeps 500 / ticks in a word of its data (1.0: DS:AC32,
  * 1.1: DS:AC52; minimum 3): an estimate of the frame rate. Everything moves
  * by (its speed) / (that estimate) per frame, so the game keeps real time on
- * any PC. With frame_rate set, the frame rate no longer follows the CPU
- * speed the game measured (mips=10 gave 83 and a game 3x too slow at 30
- * frames per second), so the estimate is set to the frame rate held. The
- * word is found through the code that stores it. */
-static const uint16_t sig_est[] = {0x89, 0x46, 0xF8, 0x3D, 0x03, 0x00, 0x76, 0x06, 0xA3, W, W, 0xEB, 0x07, 0x90, 0xC7, 0x06};
+ * any PC, and at the start of a mission further values are derived from it
+ * (the guns' rate of fire, for one). With frame_rate set, the frame rate no
+ * longer follows the CPU speed the game measured (mips=10 gave 83: a game,
+ * and later only its guns, 3x too slow at 30 frames per second), so the
+ * estimate is made the frame rate held: the code that stores it is changed
+ * to store that number (always take its "minimum" branch, with the minimum
+ * set to the frame rate), and in flight the word itself is kept at it. A
+ * second measurement (65535 loops timed with the BIOS clock, the ticks
+ * looked up in a table; it runs later and has the last word) gets "mov
+ * ax,<frame rate>" in place of the table lookup. */
+static const uint16_t sig_est[] = {0x89, 0x46, 0xF8, 0x3D, 0x03, 0x00, W /* 76 jna */, 0x06, 0xA3, W, W, 0xEB, 0x07, 0x90,
+    0xC7, 0x06, W, W, W, 0x00};
+static const uint16_t sig_est2[] = {0x83, 0xFB, 0x0A, 0x73, 0x11, 0x32, 0xE4, 0x8A, 0x87, W, W, 0xA3, W, W};
+static uint32_t est_code, est2_code;
 static uint16_t est_off;
 
 static int match(const uint8_t *p, const uint16_t *sig, size_t n);
 
 static void frame_estimate(Machine *m) {
-    if (m->pace_fps <= 0 || !machine_in_3d(m) || !m->present_ds) return;
+    if (m->pace_fps <= 0) return;
     size_t n = sizeof sig_est / 2;
-    if (!est_off)
-        for (uint32_t a = 0x500; a < 0xA0000 - n; a++)
-            if (m->mem[a] == 0x89 && match(m->mem + a, sig_est, n)) { est_off = (uint16_t)(m->mem[a + 9] | m->mem[a + 10] << 8); break; }
-    if (!est_off) return;
-    uint32_t lin = ((uint32_t)m->present_ds << 4) + est_off;
     int want = (int)(m->pace_fps + 0.5);
+    if (want < 3) want = 3;
+    if (want > 255) want = 255;
+    uint8_t *c = est_code ? m->mem + est_code : NULL;
+    if (!c || !match(c, sig_est, n) || c[9] != c[16] || c[10] != c[17]) {
+        est_code = 0;
+        for (uint32_t a = 0x500; a < 0xA0000 - n; a++)
+            if (m->mem[a] == 0x89 && match(m->mem + a, sig_est, n) && m->mem[a + 9] == m->mem[a + 16] && m->mem[a + 10] == m->mem[a + 17]) {
+                est_code = a; est_off = (uint16_t)(m->mem[a + 9] | m->mem[a + 10] << 8);
+                break;
+            }
+        if (!est_code) return;
+        c = m->mem + est_code;
+    }
+    c[6] = 0xEB;            /* jna -> jmp: always the minimum branch */
+    c[18] = (uint8_t)want;  /* ... and the minimum is the frame rate */
+    size_t n2 = sizeof sig_est2 / 2;
+    if (!est2_code)
+        for (uint32_t a = 0x500; a < 0xA0000 - n2; a++)
+            if (m->mem[a] == 0x83 && match(m->mem + a, sig_est2, n2) && m->mem[a + 12] == c[9] && m->mem[a + 13] == c[10]) { est2_code = a; break; }
+    if (est2_code) {        /* xor ah,ah; mov al,[bx+table] -> mov ax,<frame rate>; 3x nop */
+        uint8_t *q = m->mem + est2_code + 5;
+        if ((q[0] == 0x32 && q[1] == 0xE4 && q[2] == 0x8A && q[3] == 0x87) || q[0] == 0xB8) {
+            q[0] = 0xB8; q[1] = (uint8_t)want; q[2] = 0; q[3] = q[4] = q[5] = 0x90;
+        } else est2_code = 0;
+    }
+    /* the game's data segment: DS at its frame-present call, or before the
+     * first flight its stack segment (Microsoft C: DS = SS = DGROUP) */
+    uint16_t ds = m->present_ds ? m->present_ds : m->cpu.s[SS];
+    uint32_t lin = ((uint32_t)ds << 4) + est_off;
     int cur = m->mem[lin] | m->mem[lin + 1] << 8;
     if (cur < 3 || cur > 400) return; /* not the word we expect: leave it */
     if (cur != want) { m->mem[lin] = (uint8_t)want; m->mem[lin + 1] = (uint8_t)(want >> 8); }
