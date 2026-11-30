@@ -776,6 +776,7 @@ static void on_present(void *host, CPU *c) {
     Machine *m = host;
     if (m->hires && GAME.view->present) GAME.view->present(m->hires, m, c);
     m->present_ds = c->s[DS];
+    if (GAME.frame_shown) GAME.frame_shown(m);
     if (m->pace_fps <= 0 || !machine_in_3d(m) || (m->hires && GAME.view->present_done)) return;
     /* hold the game when the routine has put the frame on the screen: at
      * the instruction after its call (near or far, read from the stack) */
