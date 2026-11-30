@@ -116,69 +116,123 @@ static void frame_estimate(Machine *m) {
 }
 
 /* Bands of colour in the sky (sky_bands=1), as SWOTL has them: the game
- * paints its whole sky in one colour (VGA 20,52,63, used for nothing else).
- * Each frame the horizon is found where that colour meets sea or land, a
- * straight line is fitted through it, and every sky pixel gets a shade by
- * its distance from that line: light at the horizon, deeper blue above, in
- * steps of 7 pixels. With no horizon in view the last line is kept for half
- * a second (it is just out of the picture); after that the sky is the top
- * band. Only the picture changes, not the game. */
+ * paints its whole sky in one colour (VGA 20,52,63, used for nothing else);
+ * every sky pixel gets a shade by its distance from the horizon: light at
+ * the horizon, deeper blue above, in steps of 7 pixels.
+ *
+ * The horizon comes from the attitude of the view: the code that sets up the
+ * camera each frame copies the pitch (+90 degrees, 65536 = 360) to a word and
+ * the roll (negated) to another (1.0: DS:A020 and DS:A146; found through that
+ * code). A line through the screen follows from those with the game's
+ * projection, measured on 60 frames of a flight: centre 158.4,65.1, scale
+ * -127.3 / -113.0 pixels, camera 3.9 degrees down (median error 1.2 pixels).
+ * That holds for the forward view. In the other views (left, right, back) the
+ * horizon is where it is in the picture: where the sky colour meets sea or
+ * land, a line is fitted, and when that line is clearly not the forward one
+ * the picture wins (and is kept for half a second when the horizon leaves
+ * the picture). Only the picture changes, not the game. */
 #define SKY_RGBA 0xFFFFD351u /* R 81, G 211, B 255 */
 static const uint32_t sky_band[] = {0xFFFFE896u, 0xFFFFDE75u, SKY_RGBA, 0xFFF6BA3Cu, 0xFFE8A02Cu, 0xFFD68620u, 0xFFC26E18u};
 #define SKY_BANDS (int)(sizeof sky_band / sizeof sky_band[0])
+#define CAM_CX 158.4
+#define CAM_CY 65.1
+#define CAM_FX (-127.3)
+#define CAM_FY (-113.0)
+#define CAM_TILT (-0.0675)
+
+static const uint16_t sig_att[] = {0xD1, 0xE7, 0x8B, 0x85, W, W, 0xA3, W, W, 0x8B, 0x85, W, W, 0xA3, W, W,
+    0x8B, 0x85, W, W, 0xF7, 0xD8, 0xA3, W, W};
+static uint32_t att_code;
+static uint16_t att_pitch, att_roll;
 
 static int is_ground(uint32_t c) {
     int r = c & 0xFF, g = c >> 8 & 0xFF, b = c >> 16 & 0xFF;
     return (b > 120 && r < 100 && g < 100) || (g > r + 20 && g > b + 20);
 }
 
-static void sky_bands(Machine *m, uint32_t *px, int w, int h) {
-    static double line_k, line_c, line_s, line_t = -1e9; /* y = k x + c; s = side of the sky */
-    if (w != 320) return;                                /* VGA only */
-    double sx = 0, sy = 0, sxx = 0, sxy = 0; int n = 0;
-    static int hx[160]; static double hy[160];
-    int nh = 0, nsky = 0;
-    for (int x = 0; x < w; x += 2) {
-        for (int y = 1; y < h; y++) {
-            uint32_t a = px[(y - 1) * w + x], b = px[y * w + x];
-            if ((a == SKY_RGBA && is_ground(b)) || (is_ground(a) && b == SKY_RGBA)) {
-                hx[nh] = x; hy[nh] = y - 0.5; nh++;
+/* horizon as A x + B y + C (pixels, > 0 on the sky side, |(A,B)| = 1) */
+typedef struct { double a, b, c; } Line;
+
+static int attitude_line(Machine *m, Line *l) {
+    size_t n = sizeof sig_att / 2;
+    if (!att_code || !match(m->mem + att_code, sig_att, n)) {
+        att_code = 0;
+        for (uint32_t a = 0x500; a < 0xA0000 - n; a++)
+            if (m->mem[a] == 0xD1 && match(m->mem + a, sig_att, n)) {
+                att_code = a;
+                att_pitch = (uint16_t)(m->mem[a + 14] | m->mem[a + 15] << 8);
+                att_roll = (uint16_t)(m->mem[a + 23] | m->mem[a + 24] << 8);
                 break;
             }
-        }
+        if (!att_code) return 0;
     }
+    if (!m->present_ds) return 0;
+    const uint8_t *ds = m->mem + ((uint32_t)m->present_ds << 4);
+    int16_t pitch = (int16_t)((ds[att_pitch] | ds[att_pitch + 1] << 8) - 16384);
+    int16_t roll = (int16_t)(ds[att_roll] | ds[att_roll + 1] << 8);
+    double u = 6.283185307179586 / 65536, ph = roll * u, th = pitch * u + CAM_TILT;
+    /* cos th (sin ph (x-cx)/fx + cos ph (y-cy)/fy) - sin th > 0 is sky */
+    double a = cos(th) * sin(ph) / CAM_FX, b = cos(th) * cos(ph) / CAM_FY;
+    double c = -a * CAM_CX - b * CAM_CY - sin(th);
+    double k = sqrt(a * a + b * b);
+    if (k < 1e-6) k = 1e-6;   /* straight up or down: horizon far away */
+    l->a = a / k; l->b = b / k; l->c = c / k;
+    return 1;
+}
+
+static void sky_bands(Machine *m, uint32_t *px, int w, int h) {
+    static Line pic; static double pic_t = -1e9; /* last horizon from the picture (other views) */
+    if (w != 320) return;                         /* VGA only */
+    int nsky = 0;
     for (int i = 0; i < w * h; i += 7) nsky += px[i] == SKY_RGBA;
     if (!nsky) return;
-    if (nh >= 8) {
-        for (int pass = 0; pass < 2; pass++) {
-            sx = sy = sxx = sxy = 0; n = 0;
-            for (int i = 0; i < nh; i++) {
-                if (pass && fabs(hy[i] - (line_k * hx[i] + line_c)) > 3) continue;
-                sx += hx[i]; sy += hy[i]; sxx += (double)hx[i] * hx[i]; sxy += hx[i] * hy[i]; n++;
-            }
-            if (n < 6 || sxx * n - sx * sx == 0) break;
-            line_k = (n * sxy - sx * sy) / (n * sxx - sx * sx);
-            line_c = (sy - line_k * sx) / n;
-            line_t = m->time_us;
+    /* the horizon in the picture: first sky/ground meeting in every other column */
+    static int hx[160]; static double hy[160];
+    int nh = 0;
+    for (int x = 0; x < w; x += 2)
+        for (int y = 1; y < h; y++) {
+            uint32_t a = px[(y - 1) * w + x], b = px[y * w + x];
+            if ((a == SKY_RGBA && is_ground(b)) || (is_ground(a) && b == SKY_RGBA)) { hx[nh] = x; hy[nh] = y - 0.5; nh++; break; }
         }
-        /* which side of the line is sky: the side most sky pixels are on */
-        double sum = 0;
-        for (int i = 0; i < w * h; i += 13)
-            if (px[i] == SKY_RGBA) sum += (i / w) - (line_k * (i % w) + line_c) < 0 ? -1 : 1;
-        line_s = sum < 0 ? -1 : 1;
+    Line att, use;
+    int have_att = attitude_line(m, &att), from_pic = 0;
+    if (nh >= 8) {
+        int off = 0;   /* points off the forward-view horizon */
+        if (have_att) for (int i = 0; i < nh; i++) off += fabs(att.a * hx[i] + att.b * hy[i] + att.c) > 6;
+        if (!have_att || off * 2 > nh) {
+            /* not the forward view (or no attitude): fit the picture */
+            double k = 0, c = 0;
+            for (int pass = 0; pass < 2; pass++) {
+                double sx = 0, sy = 0, sxx = 0, sxy = 0; int n = 0;
+                for (int i = 0; i < nh; i++) {
+                    if (pass && fabs(hy[i] - (k * hx[i] + c)) > 3) continue;
+                    sx += hx[i]; sy += hy[i]; sxx += (double)hx[i] * hx[i]; sxy += hx[i] * hy[i]; n++;
+                }
+                if (n < 6 || n * sxx - sx * sx == 0) break;
+                k = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+                c = (sy - k * sx) / n;
+            }
+            /* y = kx + c as a line; the sky side is where most sky is */
+            double norm = 1 / sqrt(1 + k * k), sum = 0;
+            pic.a = k * norm; pic.b = -norm; pic.c = c * norm;
+            for (int i = 0; i < w * h; i += 13)
+                if (px[i] == SKY_RGBA) sum += pic.a * (i % w) + pic.b * (i / w) + pic.c;
+            if (sum < 0) { pic.a = -pic.a; pic.b = -pic.b; pic.c = -pic.c; }
+            pic_t = m->time_us;
+            from_pic = 1;
+        } else pic_t = -1e9;   /* forward view */
     }
-    int have = m->time_us - line_t < 500000.0;
-    double norm = 1.0 / sqrt(1 + line_k * line_k);
+    if (from_pic || (m->time_us - pic_t < 500000.0)) use = pic;
+    else if (have_att) use = att;
+    else { use.a = use.b = 0; use.c = 1e9; }  /* nothing known: top band */
     for (int y = 0; y < h; y++) {
         uint32_t *row = px + y * w;
+        double d0 = use.b * y + use.c;
         for (int x = 0; x < w; x++) {
             if (row[x] != SKY_RGBA) continue;
-            int band = SKY_BANDS - 1;
-            if (have) {
-                double d = (y - (line_k * x + line_c)) * norm * line_s;
-                band = d <= 0 ? 0 : (int)(d / 7.0);
-                if (band >= SKY_BANDS) band = SKY_BANDS - 1;
-            }
+            double d = use.a * x + d0;
+            int band = d <= 0 ? 0 : (int)(d / 7.0);
+            if (band >= SKY_BANDS) band = SKY_BANDS - 1;
             row[x] = sky_band[band];
         }
     }
