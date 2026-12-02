@@ -777,22 +777,24 @@ static void on_present(void *host, CPU *c) {
     if (m->hires && GAME.view->present) GAME.view->present(m->hires, m, c);
     m->present_ds = c->s[DS];
     if (GAME.frame_shown) GAME.frame_shown(m);
-    if (m->pace_fps <= 0 || !machine_in_3d(m) || (m->hires && GAME.view->present_done)) return;
-    /* hold the game when the routine has put the frame on the screen: at
-     * the instruction after its call (near or far, read from the stack) */
+    int pace = m->pace_fps > 0 && machine_in_3d(m), view = m->hires && GAME.view->present_done;
+    if (!pace && !view) return;
+    /* the routine has put the frame on the screen at the instruction after
+     * its call (near or far, read from the stack): hold the game there, and
+     * tell the high-resolution view */
     uint32_t sp = ((uint32_t)c->s[SS] << 4) + c->r[SP];
     uint16_t ip = m->mem[sp] | m->mem[sp + 1] << 8, cs = m->mem[sp + 2] | m->mem[sp + 3] << 8;
     uint32_t near = ((uint32_t)c->s[CS] << 4) + ip, far = ((uint32_t)cs << 4) + ip;
     if (near >= 3 && m->mem[near - 3] == 0xE8) c->ret_lin = near;
     else if (far >= 5 && far < 0xA0000 && m->mem[far - 5] == 0x9A) c->ret_lin = far;
-    else { pace_hold(m, c); return; } /* unknown caller: hold here */
+    else { if (pace) pace_hold(m, c); return; } /* unknown caller: hold here */
     c->ret_sp = 0xFFFF;
 }
 
 static void on_present_done(void *host, CPU *c) {
     Machine *m = host;
-    if (m->hires && GAME.view->present_done) { GAME.view->present_done(m->hires, m, c); return; }
-    if (m->pace_fps > 0) pace_hold(m, c);
+    if (m->hires && GAME.view->present_done) GAME.view->present_done(m->hires, m, c);
+    if (m->pace_fps > 0 && machine_in_3d(m)) pace_hold(m, c);
 }
 
 static void pace_hold(Machine *m, CPU *c) {
