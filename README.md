@@ -7,7 +7,7 @@ Early test version (0.1.x). It uses the shared core of [Lucasfilm WW2 Air Combat
 ## Use
 
 1. Put `BOB-Enhanced.exe` in the folder with the game: `BOB.EXE` and the `FLTS`, `PI` and `SCREENS` folders (installed with `INSTALL.BAT`, or copied from the original disks).
-2. Start `BOB-Enhanced.exe`. The first start writes `bob-enhanced.ini` with all settings and an explanation for each. Until version 0.1.14 the program was called Their Finest Hour Enhanced (`TFH-Enhanced.exe`); an existing `tfh-enhanced.ini` is taken over and renamed to `bob-enhanced.ini`.
+2. Start `BOB-Enhanced.exe`. The first start writes `bob-enhanced.ini` with all settings and an explanation for each. Until version 0.1.14 the program was called Their Finest Hour Enhanced (`TFH-Enhanced.exe`). Its settings file `tfh-enhanced.ini` can be renamed to `bob-enhanced.ini` to keep the settings.
 
 Works with version 1.0 (October 1989) and the 1.1 update (July 1990). The program answers the game's joystick question and calibration for you.
 

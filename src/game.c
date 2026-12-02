@@ -306,7 +306,6 @@ static void startup_keys(const Config *c, int joy, uint8_t *codes) {
 const GameInfo GAME = {
     .name = "BOB Enhanced",
     .short_name = "bob",
-    .old_short_name = "tfh",
     .exe = {"BOB.EXE", NULL},
     .files_hint = " and the FLTS, PI and SCREENS folders",
     .original = "Their Finest Hour (1989)",
