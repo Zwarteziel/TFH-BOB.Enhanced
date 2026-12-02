@@ -1,19 +1,19 @@
-# Their Finest Hour Enhanced
+# BOB Enhanced
 
-Runs **Their Finest Hour: The Battle of Britain** (Lucasfilm Games, 1989) on modern Windows with your original game files: no DOSBox needed, sharp or CRT-style scaling, gamepad and flight stick support, and AdLib music.
+Runs **Their Finest Hour: The Battle of Britain** (Lucasfilm Games, 1989; `BOB.EXE`, hence the name) on modern Windows with your original game files: no DOSBox needed, sharp or CRT-style scaling, gamepad and flight stick support, and AdLib music.
 
 Early test version (0.1.x). It uses the shared core of [Lucasfilm WW2 Air Combat](https://github.com/Zwarteziel/Lucasfilm-WW2AirCombat.Core), which also runs Battlehawks 1942 and Secret Weapons of the Luftwaffe.
 
 ## Use
 
-1. Put `TFH-Enhanced.exe` in the folder with the game: `BOB.EXE` and the `FLTS`, `PI` and `SCREENS` folders (installed with `INSTALL.BAT`, or copied from the original disks).
-2. Start `TFH-Enhanced.exe`. The first start writes `tfh-enhanced.ini` with all settings and an explanation for each.
+1. Put `BOB-Enhanced.exe` in the folder with the game: `BOB.EXE` and the `FLTS`, `PI` and `SCREENS` folders (installed with `INSTALL.BAT`, or copied from the original disks).
+2. Start `BOB-Enhanced.exe`. The first start writes `bob-enhanced.ini` with all settings and an explanation for each. Until version 0.1.14 the program was called Their Finest Hour Enhanced (`TFH-Enhanced.exe`); an existing `tfh-enhanced.ini` is taken over and renamed to `bob-enhanced.ini`.
 
 Works with version 1.0 (October 1989) and the 1.1 update (July 1990). The program answers the game's joystick question and calibration for you.
 
 ## Sky
 
-TFH paints its whole sky in one colour. Bands of colour as in SWOTL are added in the flight view: light at the horizon, deeper blue higher up, turning with the horizon when you bank or roll. In the forward view the horizon follows from the plane's pitch and roll as the game holds them for the frame on the screen, so the bands stay right in a roll and when the horizon is out of the picture; in the side and rear views (keypad 1-7 and 9) it is found in the picture, where the sky meets sea or land. Only the picture is changed, not the game. Three looks: `sky_bands=3` (default) has subtle steps that end in the game's own sky colour, so the sky keeps its familiar blue with a light glow towards the horizon; `sky_bands=2` uses the ten shades SWOTL itself uses, from near white at the horizon to light cyan; `sky_bands=1` runs from light to deep blue in steps of 7 pixels. The subtle looks have SWOTL's band widths: narrow near the horizon, wider higher up. VGA only; `sky_bands=0` in the ini file gives the original sky.
+Their Finest Hour paints its whole sky in one colour. Bands of colour as in SWOTL are added in the flight view: light at the horizon, deeper blue higher up, turning with the horizon when you bank or roll. In the forward view the horizon follows from the plane's pitch and roll as the game holds them for the frame on the screen, so the bands stay right in a roll and when the horizon is out of the picture; in the side and rear views (keypad 1-7 and 9) it is found in the picture, where the sky meets sea or land. Only the picture is changed, not the game. Three looks: `sky_bands=3` (default) has subtle steps that end in the game's own sky colour, so the sky keeps its familiar blue with a light glow towards the horizon; `sky_bands=2` uses the ten shades SWOTL itself uses, from near white at the horizon to light cyan; `sky_bands=1` runs from light to deep blue in steps of 7 pixels. The subtle looks have SWOTL's band widths: narrow near the horizon, wider higher up. VGA only; `sky_bands=0` in the ini file gives the original sky.
 
 ## Speed
 

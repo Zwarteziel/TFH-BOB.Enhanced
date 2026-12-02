@@ -9,11 +9,11 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "FileDescription", "Their Finest Hour Enhanced - runs Their Finest Hour: The Battle of Britain on Windows"
+      VALUE "FileDescription", "BOB Enhanced - runs Their Finest Hour: The Battle of Britain on Windows"
       VALUE "FileVersion", APP_VERSION
-      VALUE "ProductName", "Their Finest Hour Enhanced"
+      VALUE "ProductName", "BOB Enhanced"
       VALUE "ProductVersion", APP_VERSION
-      VALUE "OriginalFilename", "TFH-Enhanced.exe"
+      VALUE "OriginalFilename", "BOB-Enhanced.exe"
       VALUE "LegalCopyright", "(c) 2026 Zwarteziel, GPL-3.0-or-later. Game (c) Lucasfilm Games - not included."
     END
   END
