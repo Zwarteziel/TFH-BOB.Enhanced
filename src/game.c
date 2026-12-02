@@ -135,8 +135,15 @@ static void frame_estimate(Machine *m) {
  * second when it leaves the picture). Only the picture changes, not the
  * game. */
 #define SKY_RGBA 0xFFFFD351u /* R 81, G 211, B 255 */
-static const uint32_t sky_band[] = {0xFFFFE896u, 0xFFFFDE75u, SKY_RGBA, 0xFFF6BA3Cu, 0xFFE8A02Cu, 0xFFD68620u, 0xFFC26E18u};
-#define SKY_BANDS (int)(sizeof sky_band / sizeof sky_band[0])
+/* sky_bands=1: seven shades from light to deep blue, 7 pixels each */
+static const uint32_t sky_blue[] = {0xFFFFE896u, 0xFFFFDE75u, SKY_RGBA, 0xFFF6BA3Cu, 0xFFE8A02Cu, 0xFFD68620u, 0xFFC26E18u};
+/* sky_bands=2: the bands SWOTL draws (taken from a SWOTL picture): near
+ * white at the horizon to light cyan above, narrow near the horizon and
+ * wider higher up; upper edges in pixels from the horizon */
+static const uint32_t sky_swotl[] = {0xFFF7F7BAu, 0xFFF7F7AEu, 0xFFF7F7A2u, 0xFFF7F78Au, 0xFFF7F769u,
+    0xFFF7EF5Du, 0xFFF7E75Du, 0xFFF7E359u, 0xFFF7DF55u, 0xFFF7DB51u};
+static const uint8_t sky_swotl_edge[] = {3, 6, 9, 13, 18, 24, 31, 41, 54};
+#define NB(a) (int)(sizeof a / sizeof a[0])
 #define CAM_CX 158.4
 #define CAM_CY 65.1
 #define CAM_FX (-127.3)
@@ -258,9 +265,15 @@ static void sky_bands(Machine *m, uint32_t *px, int w, int h) {
         for (int x = 0; x < w; x++) {
             if (row[x] != SKY_RGBA) continue;
             double d = use.a * x + d0;
-            int band = d <= 0 ? 0 : (int)(d / 7.0);
-            if (band >= SKY_BANDS) band = SKY_BANDS - 1;
-            row[x] = sky_band[band];
+            if (m->post_fx == 2) {
+                int band = 0;
+                while (band < NB(sky_swotl_edge) && d >= sky_swotl_edge[band]) band++;
+                row[x] = sky_swotl[band];
+            } else {
+                int band = d <= 0 ? 0 : (int)(d / 7.0);
+                if (band >= NB(sky_blue)) band = NB(sky_blue) - 1;
+                row[x] = sky_blue[band];
+            }
         }
     }
 }
@@ -306,5 +319,5 @@ const GameInfo GAME = {
     .scan = scan,
     .post_render = sky_bands,
     .frame_shown = frame_shown,
-    .post_help = "; Bands of colour in the sky in the flight view, as in SWOTL (VGA only):\n; 1 = on, 0 = the game's single sky colour\n",
+    .post_help = "; Bands of colour in the sky in the flight view (VGA only): 1 = light to\n; deep blue, 2 = subtle, as SWOTL draws them, 0 = the game's single sky colour\n",
 };
