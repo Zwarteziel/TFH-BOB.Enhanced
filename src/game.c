@@ -219,6 +219,18 @@ static int attitude_line(Machine *m, Line *l) {
     return 1;
 }
 
+/* the colour of the sky d pixels above the horizon, for sky_bands=mode */
+uint32_t bob_sky_colour(int mode, double d) {
+    if (mode == 2 || mode == 3) {
+        int band = 0;
+        while (band < NB(sky_swotl_edge) && d >= sky_swotl_edge[band]) band++;
+        return mode == 2 ? sky_swotl[band] : sky_tfh[band];
+    }
+    int band = d <= 0 ? 0 : (int)(d / 7.0);
+    if (band >= NB(sky_blue)) band = NB(sky_blue) - 1;
+    return sky_blue[band];
+}
+
 static void sky_bands(Machine *m, uint32_t *px, int w, int h) {
     static Line pic; static double pic_t = -1e9; /* last horizon from the picture (other views) */
     if (w != 320) return;                         /* VGA only */
@@ -268,16 +280,7 @@ static void sky_bands(Machine *m, uint32_t *px, int w, int h) {
         double d0 = use.b * y + use.c;
         for (int x = 0; x < w; x++) {
             if (row[x] != SKY_RGBA) continue;
-            double d = use.a * x + d0;
-            if (m->post_fx == 2 || m->post_fx == 3) {
-                int band = 0;
-                while (band < NB(sky_swotl_edge) && d >= sky_swotl_edge[band]) band++;
-                row[x] = m->post_fx == 2 ? sky_swotl[band] : sky_tfh[band];
-            } else {
-                int band = d <= 0 ? 0 : (int)(d / 7.0);
-                if (band >= NB(sky_blue)) band = NB(sky_blue) - 1;
-                row[x] = sky_blue[band];
-            }
+            row[x] = bob_sky_colour(m->post_fx, use.a * x + d0);
         }
     }
 }
@@ -303,6 +306,8 @@ static void startup_keys(const Config *c, int joy, uint8_t *codes) {
     codes[0] = joy ? 0x15 /* Y */ : 0x31 /* N */;
 }
 
+extern const GameView bob_view;
+
 const GameInfo GAME = {
     .name = "BOB Enhanced",
     .short_name = "bob",
@@ -323,5 +328,7 @@ const GameInfo GAME = {
     .scan = scan,
     .post_render = sky_bands,
     .frame_shown = frame_shown,
+    .view = &bob_view,
+    .view_help = "; Experimental high-resolution 3D view (VGA only; Ctrl+F4 switches it): sky,\n; ground and polygons (land, sea, fields, buildings) are drawn at 2, 3 or 4\n; times the resolution; aircraft and the cockpit stay as they are. 0 = off\n",
     .post_help = "; Bands of colour in the sky in the flight view (VGA only): 3 = subtle, ending\n; in the game's own sky colour (default), 2 = subtle, as SWOTL draws them,\n; 1 = light to deep blue, 0 = the game's single sky colour\n",
 };

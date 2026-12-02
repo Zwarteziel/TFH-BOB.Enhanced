@@ -1,0 +1,659 @@
+/* BOB Enhanced - experimental high-resolution 3D view. GPL-3.0-or-later.
+ *
+ * The game draws its 3D view in a 16-colour buffer (two bytes per four
+ * pixels, 154 rows) and copies it to the VGA screen through a colour table
+ * and a mask that leaves the cockpit alone. This module notes, while a frame
+ * is drawn, what the game draws where:
+ *
+ *  - the sky and the ground: one routine fills the buffer above and below
+ *    the horizon; the horizon itself is computed here from the camera
+ *    matrix and the projection, so it is exact at any resolution;
+ *  - polygons (land, sea, fields, buildings): projected with 32-bit screen
+ *    coordinates; the same projection is done here in floating point and
+ *    the polygon's corners are taken from it before the game clips them;
+ *  - everything else (aircraft, bullets, lines, the cockpit frame): left as
+ *    the game drew it.
+ *
+ * Every write to the buffer is attributed to one of these by the routine
+ * that makes it. When the picture is composed, each game pixel drawn by
+ * the sky, the ground or a polygon is drawn again at n x n: sharp edges, the
+ * game's own colours and dither patterns. Other pixels are only enlarged.
+ *
+ * Offsets are those of BOB.EXE 1.0; the routines are found by their code
+ * and the game's variables are read from that code, so 1.1 works the same.
+ *   1FF9:E72F  projection (far): camera x, y, z (32 bit) -> 43B0
+ *   1FF9:43B0  x = 120 x/z, y = 120 y/z, roll as a 2D rotation, y * 0.91,
+ *              plus the centre -> [5F70], [5F74] (32 bit, y up)
+ *   1FF9:4793  world -> camera: matrix [5EE0..5EEE] with signs [5EF0..5EFE]
+ *   1FF9:590A  sky and ground (far); sky word [74D2], ground colour [74CA]
+ *   1FF9:DBE0  clips a polygon to the screen (list, count)
+ *   1FF9:DDD8  fills a polygon (list, colour, count << 4 | flags)
+ *   1FF9:D0CC  copies the buffer to the screen (present) */
+#include "machine.h"
+#include "game.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+
+uint32_t bob_sky_colour(int mode, double d);   /* game.c: sky band at d pixels above the horizon */
+
+#define VW_MAX 320
+#define VH_MAX 200
+#define MAX_POLYS 1024
+#define MAX_VERTS 8192
+#define HASH_SIZE 4096
+#define W 0x100
+
+enum { OWN_OTHER = 0, OWN_BG = 1, OWN_POLY = 2 };   /* owner: 2 + polygon number */
+enum { ID_SKY = 0xFFFF, ID_GROUND = 0xFFFE, ID_NONE = 0xFFFD };
+
+typedef struct { float x, y; } V2;
+typedef struct { uint32_t first; uint16_t n; uint8_t col, par; } Poly;
+typedef struct { int32_t x, y; float fx, fy; uint32_t gen; } Slot;
+
+typedef struct {
+    int ok; uint64_t serial;
+    /* the view: buffer size, where it is on the screen, the mask */
+    int vw, vh, x0, y0, R;
+    uint8_t vis[VW_MAX * VH_MAX];       /* 1 = the screen shows this pixel of the 3D view */
+    uint8_t buf[VW_MAX / 2 * VH_MAX];   /* the buffer as presented */
+    uint16_t own[VW_MAX * VH_MAX];
+    uint32_t nib_rgba[16];
+    uint16_t pat[64][2];                /* dither words per colour and row parity */
+    uint16_t sky_word; int ground_col, ground_on;
+    /* horizon: sky where s * (ay * Y + 120 az) > 0 (Y before the rotation) */
+    int hz_ok; double ox, oy, c9c, k, C, S, ay, az; int s;
+    Poly polys[MAX_POLYS]; int np;
+    V2 verts[MAX_VERTS]; int nv;
+} Frame;
+
+typedef struct {
+    int found;                  /* 1 = routines found, -1 = not supported, 0 = not yet */
+    uint16_t cs, ds;
+    uint32_t base;              /* CS << 4 */
+    uint16_t o_proj, o_proj_ret, o_p, o_cam, o_bg, o_clip, o_poly, o_poly_ret;
+    /* variables (DS offsets), read from the code */
+    uint16_t v_a, v_b, v_s4, v_s6, v_ox1, v_ox2, v_oy1, v_oy2, v_c9c, v_c9e, v_f86, v_f88;
+    uint16_t v_ay, v_ays, v_az, v_azs;
+    uint16_t v_gcol, v_R, v_gon, v_sky, v_pat;
+    uint16_t v_rows, v_words, v_mstride, v_vofs, v_mask, v_ctab, v_ctab2;
+    uint8_t bpmap[8192];
+    /* the frame being drawn, the one being copied to the screen and the one
+     * on the screen */
+    Frame *cur, *pend_fr, *shown;
+    int hz_ok; double ox, oy, c9c, k, C, S, ay, az;  /* noted at 590A for cur */
+    int s;                      /* sky side (+1/-1), from the game's picture */
+    /* projection in floating point, by the rounded result */
+    Slot hash[HASH_SIZE]; uint32_t gen;
+    int pend_ok; float pend_x, pend_y;
+    /* polygon before clipping (DBE0), for the next fill */
+    uint16_t pre_list; int pre_ok; uint32_t pre_first; int pre_n;
+    int active;                 /* polygon being filled, -1 = none */
+    /* write tracking over both buffers */
+    uint32_t lo, len, stride, bsize, bufa, bufb;
+    uint8_t *pend, *pold; uint16_t *ptag;
+    uint16_t *own;              /* per pixel of the tracked range (2 per byte) */
+    /* compose */
+    uint32_t low[320 * 200];
+    uint16_t *hid; size_t hid_size;
+    uint64_t hid_serial; int hid_n;    /* frame and factor the map was drawn for */
+    double hz[3];                      /* its horizon (ga, gb, gc) */
+    uint64_t frames, hits, misses, polys;
+} Hires;
+
+static uint16_t rd16(const Machine *m, uint32_t a) { return (uint16_t)(m->mem[a] | m->mem[a + 1] << 8); }
+static int32_t rd32(const Machine *m, uint32_t a) { return (int32_t)((uint32_t)rd16(m, a) | (uint32_t)rd16(m, a + 2) << 16); }
+
+static int match(const uint8_t *p, const uint16_t *sig, size_t n) {
+    for (size_t i = 0; i < n; i++) if (sig[i] != W && p[i] != sig[i]) return 0;
+    return 1;
+}
+static long find(const Machine *m, uint32_t lo, uint32_t hi, const uint16_t *sig, size_t n) {
+    if (hi > 0xA0000 - n) hi = 0xA0000 - (uint32_t)n;
+    for (uint32_t a = lo; a < hi; a++) if (m->mem[a] == sig[0] && match(m->mem + a, sig, n)) return (long)a;
+    return -1;
+}
+/* the 16-bit operand at code offset off, if the opcode bytes before it are op */
+static int operand(const Machine *m, uint32_t base, uint16_t off, const uint8_t *op, int nop, uint16_t *out) {
+    for (int i = 0; i < nop; i++) if (m->mem[base + (uint16_t)(off - nop + i)] != op[i]) return 0;
+    *out = rd16(m, base + off);
+    return 1;
+}
+#define OPND(base, off, out, ...) do { static const uint8_t op_[] = {__VA_ARGS__}; \
+    if (!operand(m, base, (uint16_t)(off), op_, (int)sizeof op_, &(out))) return 0; } while (0)
+
+static const uint16_t sig_caller[] = {0xB8, W, W, 0x50, 0x9A, W, W, W, W, 0x83, 0xC4, 0x04, 0x0B, 0xC0, 0x74, 0x14,
+    0xFF, 0x36, W, W, 0xB8, 0x01, 0x00, 0x50, 0xB8, W, W, 0x50, 0x9A, W, W, W, W, 0x83, 0xC4, 0x06};
+static const uint16_t sig_proj[] = {0x55, 0x8B, 0xEC, 0x57, 0x56, 0x8B, 0x5E, 0x06, 0x8B, 0x46, 0x08, 0xA3, W, W,
+    0x0B, 0xC0, 0x79, 0x07, 0xF7, 0xD8, 0xF7, 0xDB, 0x1D, 0x00, 0x00, 0x8B, 0x56, 0x0A};
+static const uint16_t sig_cam[] = {0x2B, 0x1E, W, W, 0x1B, 0x06, W, W, 0xA3, W, W, 0x79, 0x07, 0xF7, 0xD8, 0xF7, 0xDB,
+    0x1D, 0x00, 0x00, 0x89, 0x1E};
+static const uint16_t sig_bg[] = {0x55, 0x8B, 0xEC, 0x1E, 0x56, 0x57, 0xA1, W, W, 0xD1, 0xE0, 0xD1, 0xE0, 0xA3, W, W,
+    0xFC, 0xA1, W, W, 0xA3, W, W, 0xA1, W, W, 0xA3, W, W, 0x8B, 0x46, 0x06, 0xBF};
+
+static int find_all(Hires *h, Machine *m) {
+    long a = find(m, 0x500, 0xA0000, sig_caller, sizeof sig_caller / 2);
+    if (a < 0) return 0;
+    uint16_t cs = rd16(m, (uint32_t)a + 7), cs2 = rd16(m, (uint32_t)a + 31);
+    if (cs != cs2) return -1;
+    h->cs = cs; h->base = (uint32_t)cs << 4;
+    h->o_clip = rd16(m, (uint32_t)a + 5); h->o_poly = rd16(m, (uint32_t)a + 29);
+    uint32_t b = h->base;
+    if (m->mem[b + (uint16_t)(h->o_poly + 0x362)] != 0xCB) return -1;
+    h->o_poly_ret = (uint16_t)(h->o_poly + 0x362);
+    long p = find(m, b, b + 0x10000, sig_proj, sizeof sig_proj / 2);
+    long c = find(m, b, b + 0x10000, sig_cam, sizeof sig_cam / 2);
+    long g = find(m, b, b + 0x10000, sig_bg, sizeof sig_bg / 2);
+    if (p < 0 || c < 0 || g < 0) return -1;
+    h->o_proj = (uint16_t)(p - b); h->o_cam = (uint16_t)(c - b); h->o_bg = (uint16_t)(g - b);
+    if (m->mem[b + (uint16_t)(h->o_proj + 0x72)] != 0xE8) return -1;
+    h->o_proj_ret = (uint16_t)(h->o_proj + 0x75);
+    h->o_p = (uint16_t)(h->o_proj_ret + rd16(m, b + (uint16_t)(h->o_proj + 0x73)));
+    uint16_t P = h->o_p, C = h->o_cam, G = h->o_bg;
+    OPND(b, P + 0x21, h->v_f86, 0xF7, 0x06);
+    OPND(b, P + 0x5D, h->v_f88, 0xF7, 0x06);
+    OPND(b, P + 0xA5, h->v_b, 0xF7, 0x26);
+    OPND(b, P + 0xB2, h->v_s6, 0x33, 0x06);
+    OPND(b, P + 0xBE, h->v_a, 0xF7, 0x26);
+    OPND(b, P + 0xCB, h->v_s4, 0x33, 0x06);
+    OPND(b, P + 0xEE, h->v_ox1, 0x03, 0x06);
+    OPND(b, P + 0xF2, h->v_ox2, 0x03, 0x06);
+    OPND(b, P + 0x151, h->v_c9c, 0x2B, 0x16);
+    OPND(b, P + 0x166, h->v_oy1, 0x03, 0x06);
+    OPND(b, P + 0x16A, h->v_oy2, 0x03, 0x06);
+    OPND(b, P + 0x29A, h->v_c9e, 0x1B, 0x16);
+    OPND(b, C + 0x190, h->v_ay, 0xF7, 0x26);
+    OPND(b, C + 0x1A6, h->v_ays, 0x33, 0x36);
+    OPND(b, C + 0xAE, h->v_az, 0xF7, 0x26);
+    OPND(b, C + 0xC4, h->v_azs, 0x33, 0x36);
+    OPND(b, G + 0x7, h->v_gcol, 0xA1);
+    OPND(b, G + 0xAB, h->v_R, 0x2B, 0x06);
+    OPND(b, G + 0x111, h->v_gon, 0xF7, 0x06);
+    OPND(b, G + 0x4B2, h->v_sky, 0x3B, 0x06);
+    OPND(b, G + 0x5C1, h->v_pat, 0x8B, 0x87);
+    /* the present routine (found by the profile's scan: cpu.watch_lin) */
+    uint32_t w = m->cpu.watch_lin;
+    if (!w || w < b || w >= b + 0x10000) return 0;
+    uint16_t o = (uint16_t)(w - b);
+    OPND(b, o + 0x07, h->v_rows, 0xA1);
+    OPND(b, o + 0x0E, h->v_words, 0xA1);
+    OPND(b, o + 0x15, h->v_mstride, 0xA1);
+    OPND(b, o + 0x1D, h->v_vofs, 0x8B, 0x1E);
+    OPND(b, o + 0x2E, h->v_mask, 0xBB);
+    OPND(b, o + 0x81, h->v_ctab, 0x2E, 0x03, 0x1E);
+    OPND(b, o + 0x86, h->v_ctab2, 0x2E, 0x8A, 0x87);
+    memset(h->bpmap, 0, sizeof h->bpmap);
+    const uint16_t bps[] = {h->o_proj, h->o_proj_ret, h->o_clip, h->o_poly, h->o_poly_ret, h->o_bg};
+    for (size_t i = 0; i < sizeof bps / sizeof bps[0]; i++) h->bpmap[bps[i] >> 3] |= (uint8_t)(1 << (bps[i] & 7));
+    return 1;
+}
+
+static void *hires_create(void) {
+    Hires *h = calloc(1, sizeof *h);
+    if (!h) return NULL;
+    h->cur = calloc(1, sizeof(Frame)); h->shown = calloc(1, sizeof(Frame)); h->pend_fr = calloc(1, sizeof(Frame));
+    if (!h->cur || !h->shown || !h->pend_fr) { free(h->cur); free(h->shown); free(h->pend_fr); free(h); return NULL; }
+    h->active = -1; h->gen = 1; h->s = 1;
+    return h;
+}
+
+static void hires_destroy(void *v) {
+    Hires *h = v;
+    if (!h) return;
+    free(h->cur); free(h->shown); free(h->pend_fr); free(h->pend); free(h->pold); free(h->ptag); free(h->own); free(h->hid);
+    free(h);
+}
+
+static void attach(Hires *h, Machine *m) {
+    m->cpu.bp_map = h->bpmap;
+    m->cpu.bp_cs = h->cs;
+}
+
+static void hires_detach(void *v, Machine *m) {
+    (void)v;
+    m->cpu.bp_cs = 0;
+    m->cpu.sh_len = 0;
+}
+
+static int hires_scan(void *v, Machine *m, int in_3d) {
+    Hires *h = v;
+    if (h->found > 0) {
+        /* still there? (the overlay can be reloaded) */
+        if (m->mem[h->base + h->o_poly_ret] != 0xCB || m->mem[h->base + h->o_proj] != 0x55) h->found = 0;
+        else { attach(h, m); return 1; }
+    }
+    if (!in_3d) return 0;
+    int r = find_all(h, m);
+    if (r > 0) { h->found = 1; attach(h, m); }
+    else if (r < 0) h->found = -1;
+    return h->found > 0;
+}
+
+static const char *hires_state(void *v) {
+    Hires *h = v;
+    if (!h) return "";
+    if (h->found < 0) return "game version not supported";
+    if (h->found == 0) return "waiting for flight";
+    return "";
+}
+
+/* ----------------------------------------------------------- projection */
+static double s16(uint16_t w) { return (int16_t)w < 0 ? -1.0 : 1.0; }
+
+/* the rotation and centre of the projection, as the game holds them now */
+static void proj_params(Hires *h, Machine *m, double *C, double *S, double *ox, double *oy, double *c9c, double *k) {
+    uint32_t d = (uint32_t)h->ds << 4;
+    *C = rd16(m, d + h->v_b) / 65536.0 * s16(rd16(m, d + h->v_s6));
+    *S = rd16(m, d + h->v_a) / 65536.0 * s16(rd16(m, d + h->v_s4));
+    *ox = (int16_t)rd16(m, d + h->v_ox1) + (int16_t)rd16(m, d + h->v_ox2);
+    *oy = (int16_t)rd16(m, d + h->v_oy1) + (int16_t)rd16(m, d + h->v_oy2);
+    *c9c = (double)(int32_t)((uint32_t)rd16(m, d + h->v_c9c) | (uint32_t)rd16(m, d + h->v_c9e) << 16);
+    *k = rd16(m, d + h->v_f86) ? 0xE8BA / 65536.0 : 0xE9 / 256.0;
+}
+
+static unsigned hkey(int32_t x, int32_t y) { return ((unsigned)x * 73856093u ^ (unsigned)y * 19349663u) & (HASH_SIZE - 1); }
+
+static int lookup(Hires *h, int32_t x, int32_t y, float *fx, float *fy) {
+    unsigned i = hkey(x, y);
+    for (int k = 0; k < 8; k++, i = (i + 1) & (HASH_SIZE - 1)) {
+        Slot *s = &h->hash[i];
+        if (s->gen != h->gen) return 0;
+        if (s->x == x && s->y == y) { *fx = s->fx; *fy = s->fy; return 1; }
+    }
+    return 0;
+}
+
+static void store(Hires *h, int32_t x, int32_t y, float fx, float fy) {
+    unsigned i = hkey(x, y);
+    for (int k = 0; k < 8; k++, i = (i + 1) & (HASH_SIZE - 1)) {
+        Slot *s = &h->hash[i];
+        if (s->gen != h->gen || (s->x == x && s->y == y)) { s->x = x; s->y = y; s->fx = fx; s->fy = fy; s->gen = h->gen; return; }
+    }
+    h->hash[hkey(x, y)] = (Slot){x, y, fx, fy, h->gen};
+}
+
+/* E72F entry: the camera point (32 bit each) on the stack */
+static void on_proj(Hires *h, Machine *m, CPU *c) {
+    uint32_t sp = ((uint32_t)c->s[SS] << 4) + c->r[SP];
+    double x = rd32(m, sp + 4), y = rd32(m, sp + 8), z = rd32(m, sp + 12);
+    h->pend_ok = 0;
+    if (z <= 0) return;
+    h->ds = c->s[DS];
+    double C, S, ox, oy, c9c, k;
+    proj_params(h, m, &C, &S, &ox, &oy, &c9c, &k);
+    double X = 120.0 * x / z, Y = 120.0 * y / z;
+    uint32_t d = (uint32_t)h->ds << 4;
+    if (rd16(m, d + h->v_f86) && rd16(m, d + h->v_f88)) Y -= 1;
+    h->pend_x = (float)(X * C - Y * S + ox);
+    h->pend_y = (float)(k * (X * S + Y * C) - c9c + oy);
+    h->pend_ok = 1;
+}
+
+/* after the projection: the game's rounded result */
+static void on_proj_ret(Hires *h, Machine *m, CPU *c) {
+    if (!h->pend_ok || c->r[AX] != 0) { h->pend_ok = 0; return; }
+    uint32_t d = (uint32_t)c->s[DS] << 4;
+    /* [5F70] and [5F74]: the operands of the first two stores in 43B0 */
+    int32_t ix = rd32(m, d + rd16(m, h->base + h->o_p + 0x0E));
+    int32_t iy = rd32(m, d + rd16(m, h->base + h->o_p + 0x42));
+    if (fabsf(h->pend_x - (float)ix) <= 1.5f && fabsf(h->pend_y - (float)iy) <= 1.5f) { store(h, ix, iy, h->pend_x, h->pend_y); h->hits++; }
+    else h->misses++;
+    h->pend_ok = 0;
+}
+
+/* ---------------------------------------------------------- polygons */
+static int add_verts(Hires *h, Machine *m, uint32_t list, int n, uint32_t *first) {
+    Frame *f = h->cur;
+    if (n < 3 || n > 64 || f->nv + n > MAX_VERTS) return 0;
+    *first = (uint32_t)f->nv;
+    for (int i = 0; i < n; i++) {
+        int32_t x = rd32(m, list + 8 * i), y = rd32(m, list + 8 * i + 4);
+        float fx = (float)x, fy = (float)y;
+        lookup(h, x, y, &fx, &fy);
+        f->verts[f->nv++] = (V2){fx, fy};
+    }
+    return 1;
+}
+
+static void on_clip(Hires *h, Machine *m, CPU *c) {
+    uint32_t sp = ((uint32_t)c->s[SS] << 4) + c->r[SP];
+    uint16_t list = rd16(m, sp + 4); int n = (int16_t)rd16(m, sp + 6);
+    Frame *f = h->cur;
+    int nv0 = f->nv;
+    h->pre_ok = add_verts(h, m, ((uint32_t)c->s[DS] << 4) + list, n, &h->pre_first);
+    if (h->pre_ok) { h->pre_list = list; h->pre_n = n; f->nv = nv0 + n; }
+}
+
+static void on_poly(Hires *h, Machine *m, CPU *c) {
+    uint32_t sp = ((uint32_t)c->s[SS] << 4) + c->r[SP];
+    uint16_t list = rd16(m, sp + 4), col = rd16(m, sp + 6), fl = rd16(m, sp + 8);
+    Frame *f = h->cur;
+    h->active = -1;
+    if ((fl & 15) == 15 || f->np >= MAX_POLYS) { h->pre_ok = 0; return; }
+    Poly p = {0, 0, (uint8_t)(col & 63), 0};
+    if (h->pre_ok && h->pre_list == list) { p.first = h->pre_first; p.n = (uint16_t)h->pre_n; }
+    else {
+        uint32_t first;
+        if (!add_verts(h, m, ((uint32_t)c->s[DS] << 4) + list, fl >> 4, &first)) { h->pre_ok = 0; return; }
+        p.first = first; p.n = (uint16_t)(fl >> 4);
+    }
+    h->pre_ok = 0;
+    f->polys[f->np] = p;
+    h->active = f->np++;
+    h->polys++;
+}
+
+/* 590A: sky and ground; note the horizon of this frame */
+static void on_bg(Hires *h, Machine *m, CPU *c) {
+    h->ds = c->s[DS];
+    uint32_t d = (uint32_t)h->ds << 4;
+    proj_params(h, m, &h->C, &h->S, &h->ox, &h->oy, &h->c9c, &h->k);
+    h->ay = rd16(m, d + h->v_ay) / 65536.0 * s16(rd16(m, d + h->v_ays));
+    h->az = rd16(m, d + h->v_az) / 65536.0 * s16(rd16(m, d + h->v_azs));
+    h->hz_ok = 1;
+}
+
+static void hires_breakpoint(void *v, Machine *m, CPU *c) {
+    Hires *h = v;
+    if (h->found <= 0) return;
+    uint16_t ip = c->ip;
+    if (ip == h->o_proj) on_proj(h, m, c);
+    else if (ip == h->o_proj_ret) on_proj_ret(h, m, c);
+    else if (ip == h->o_clip) on_clip(h, m, c);
+    else if (ip == h->o_poly) on_poly(h, m, c);
+    else if (ip == h->o_poly_ret) h->active = -1;
+    else if (ip == h->o_bg) on_bg(h, m, c);
+}
+
+/* ------------------------------------------------------ write tracking */
+static int pattern_nib(uint16_t w, int x) {
+    int k = x & 3, b = k >> 1 ? w >> 8 : w & 0xFF;
+    return k & 1 ? b & 15 : b >> 4;
+}
+static int buf_nib(const Frame *f, int x, int y) {
+    uint8_t b = f->buf[(y * f->vw + x) >> 1];
+    return x & 1 ? b & 15 : b >> 4;
+}
+
+/* the write before this one to byte i: which of its pixels it changed */
+static void resolve(Hires *h, Machine *m, uint32_t i) {
+    if (!h->pend[i]) return;
+    h->pend[i] = 0;
+    uint8_t now = m->mem[h->lo + i], old = h->pold[i];
+    uint16_t tag = h->ptag[i];
+    for (int k = 0; k < 2; k++) {
+        int sh = k ? 0 : 4, nn = now >> sh & 15, on = old >> sh & 15;
+        int take = nn != on || tag == OWN_BG;
+        if (!take && tag >= OWN_POLY) {
+            /* unchanged: still the polygon's own colour there? (edges of a
+             * span are written with a mask that keeps the neighbours) */
+            Poly *p = &h->cur->polys[tag - OWN_POLY];
+            uint32_t a = h->lo + i, rel = a >= h->bufb && a < h->bufb + h->bsize ? a - h->bufb : a - h->bufa;
+            uint32_t px = (rel % h->stride) * 2 + (uint32_t)k, row = rel / h->stride;
+            uint16_t wd = h->cur->pat[p->col][(row ^ p->par) & 1];
+            take = pattern_nib(wd, (int)px) == nn;
+        }
+        if (take) h->own[i * 2 + (uint32_t)k] = tag;
+    }
+}
+
+static void hires_data_write(void *v, Machine *m, CPU *c, uint32_t a) {
+    Hires *h = v;
+    uint32_t i = a - h->lo;
+    uint16_t tag = OWN_OTHER;
+    if (c->s[CS] == h->cs) {
+        /* the polygon filler (DDD8 up to its span routine) or sky and ground */
+        if (h->active >= 0 && (uint16_t)(c->ip - h->o_poly) < 0x6A0) tag = (uint16_t)(OWN_POLY + h->active);
+        else if ((uint16_t)(c->ip - h->o_bg) < 0x620) tag = OWN_BG;
+    }
+    for (uint32_t j = i; j <= i + 1 && j < h->len; j++) {
+        resolve(h, m, j);
+        h->pend[j] = 1; h->pold[j] = m->mem[h->lo + j]; h->ptag[j] = tag;
+    }
+}
+
+/* -------------------------------------------------------------- present */
+static void track(Hires *h, Machine *m, uint32_t a, uint32_t b, uint32_t size) {
+    uint32_t lo = a < b ? a : b, hi = (a < b ? b : a) + size;
+    if (hi - lo > 0x20000) return;
+    if (lo != h->lo || hi - lo != h->len) {
+        free(h->pend); free(h->pold); free(h->ptag); free(h->own);
+        h->len = hi - lo; h->lo = lo;
+        h->pend = calloc(h->len, 1); h->pold = calloc(h->len, 1);
+        h->ptag = calloc(h->len, 2); h->own = calloc(h->len * 2, 2);
+        if (!h->pend || !h->pold || !h->ptag || !h->own) { h->len = 0; return; }
+    }
+    m->cpu.sh_lo = h->lo; m->cpu.sh_len = h->len;
+}
+
+static void hires_present(void *v, Machine *m, CPU *c) {
+    Hires *h = v;
+    if (h->found <= 0 || m->vmode != 0x13) return;
+    uint32_t sp = ((uint32_t)c->s[SS] << 4) + c->r[SP];
+    uint32_t nb = ((uint32_t)rd16(m, sp + 6) << 4) + rd16(m, sp + 4);
+    uint32_t ob = ((uint32_t)rd16(m, sp + 10) << 4) + rd16(m, sp + 8);
+    uint32_t d = (uint32_t)c->s[DS] << 4;
+    int rows = rd16(m, d + h->v_rows), words = rd16(m, d + h->v_words);
+    Frame *f = h->cur;
+    f->ok = 0;
+    uint32_t size = (uint32_t)rows * words * 2;
+    if (rows <= 0 || rows > VH_MAX || words <= 0 || words * 4 > VW_MAX) goto reset;
+    if (h->len && nb >= h->lo && nb + size <= h->lo + h->len) {
+        for (uint32_t i = 0; i < h->len; i++) resolve(h, m, i);
+        f->vw = words * 4; f->vh = rows;
+        uint16_t vofs = rd16(m, d + h->v_vofs);
+        f->x0 = vofs % 320; f->y0 = vofs / 320;
+        f->R = rd16(m, d + h->v_R);
+        uint16_t mstride = rd16(m, d + h->v_mstride);
+        for (int y = 0; y < rows; y++)
+            for (int x = 0; x < f->vw; x++) {
+                uint8_t mb = m->mem[h->base + (uint16_t)(h->v_mask + y * mstride + (x >> 2))];
+                f->vis[y * f->vw + x] = (mb >> (6 - 2 * (x & 3)) & 3) != 0 && f->y0 + y < 200;
+                f->own[y * f->vw + x] = h->own[(nb - h->lo) * 2 + (uint32_t)(y * f->vw + x)];
+            }
+        memcpy(f->buf, m->mem + nb, size);
+        uint16_t sel = rd16(m, h->base + h->v_ctab);
+        for (int i = 0; i < 16; i++)
+            f->nib_rgba[i] = m->palette_rgba[m->mem[h->base + (uint16_t)(h->v_ctab2 + sel + i)] & m->dac_mask];
+        f->sky_word = rd16(m, d + h->v_sky);
+        f->ground_col = rd16(m, d + h->v_gcol) & 63;
+        f->ground_on = rd16(m, d + h->v_gon) != 0;
+        /* polygons: which row parity their dither uses */
+        for (int i = 0; i < f->np; i++) {
+            Poly *p = &f->polys[i];
+            if (f->pat[p->col][0] == f->pat[p->col][1]) continue;
+            int votes[2] = {0, 0};
+            for (int y = 0; y < rows; y += 1)
+                for (int x = 0; x < f->vw; x += 3)
+                    if (f->own[y * f->vw + x] == OWN_POLY + i) {
+                        int nib = buf_nib(f, x, y);
+                        for (int q = 0; q < 2; q++) votes[q] += pattern_nib(f->pat[p->col][(y ^ q) & 1], x) == nib;
+                    }
+            p->par = votes[1] > votes[0];
+        }
+        f->hz_ok = h->hz_ok;
+        if (h->hz_ok) {
+            f->ox = h->ox; f->oy = h->oy; f->c9c = h->c9c; f->k = h->k; f->C = h->C; f->S = h->S; f->ay = h->ay; f->az = h->az;
+            /* which side is sky: as the game drew it */
+            int agree = 0, total = 0;
+            for (int y = 0; y < rows; y += 2)
+                for (int x = 1; x < f->vw; x += 4) {
+                    if (f->own[y * f->vw + x] != OWN_BG) continue;
+                    int nib = buf_nib(f, x, y), skyn = pattern_nib(f->sky_word, x);
+                    double gy = f->R - y, u = x - f->ox, vv = (gy - f->oy + f->c9c) / f->k;
+                    double Y = -u * f->S + vv * f->C, fv = f->ay * Y + 120 * f->az;
+                    if (fabs(fv) < 1e-3) continue;
+                    total++; agree += (nib == skyn) == (fv > 0);
+                }
+            if (total > 20) h->s = agree * 2 >= total ? 1 : -1;
+            f->s = h->s;
+        }
+        f->ok = 1;
+        f->serial = ++h->frames;
+        Frame *t = h->pend_fr; h->pend_fr = f; h->cur = t;
+    }
+    h->stride = (uint32_t)words * 2; h->bsize = size; h->bufa = nb; h->bufb = ob;
+    track(h, m, nb, ob, size);
+reset:
+    /* the next frame */
+    f = h->cur;
+    f->np = 0; f->nv = 0; f->ok = 0;
+    for (int i = 0; i < 64; i++) { f->pat[i][0] = rd16(m, d + (uint16_t)(h->v_pat + i * 4)); f->pat[i][1] = rd16(m, d + (uint16_t)(h->v_pat + i * 4 + 2)); }
+    h->hz_ok = 0; h->active = -1; h->pre_ok = 0;
+    h->gen++;
+    if (!h->gen) h->gen = 1;
+}
+
+/* the present routine has returned: its frame is on the screen */
+static void hires_present_done(void *v, Machine *m, CPU *c) {
+    Hires *h = v; (void)m; (void)c;
+    if (!h->pend_fr->ok) return;
+    Frame *t = h->shown; h->shown = h->pend_fr; h->pend_fr = t;
+    h->pend_fr->ok = 0;
+}
+
+/* -------------------------------------------------------------- compose */
+/* fills polygon id into the hires map: pixel centres inside the outline */
+static void fill_poly(uint16_t *map, int W_, int H_, const V2 *v, int n, uint16_t id) {
+    float ymin = 1e30f, ymax = -1e30f;
+    for (int i = 0; i < n; i++) { if (v[i].y < ymin) ymin = v[i].y; if (v[i].y > ymax) ymax = v[i].y; }
+    int y0 = (int)ceilf(ymin - 0.5f), y1 = (int)floorf(ymax - 0.5f);
+    if (y0 < 0) y0 = 0;
+    if (y1 >= H_) y1 = H_ - 1;
+    float xs[64];
+    for (int y = y0; y <= y1; y++) {
+        float cy = y + 0.5f; int nx = 0;
+        for (int i = 0; i < n; i++) {
+            V2 a = v[i], b = v[(i + 1) % n];
+            if ((a.y <= cy) == (b.y <= cy)) continue;
+            xs[nx++] = a.x + (cy - a.y) * (b.x - a.x) / (b.y - a.y);
+        }
+        for (int i = 1; i < nx; i++) for (int j = i; j > 0 && xs[j - 1] > xs[j]; j--) { float t = xs[j]; xs[j] = xs[j - 1]; xs[j - 1] = t; }
+        for (int i = 0; i + 1 < nx; i += 2) {
+            int xa = (int)ceilf(xs[i] - 0.5f), xb = (int)floorf(xs[i + 1] - 0.5f);
+            if (xa < 0) xa = 0;
+            if (xb >= W_) xb = W_ - 1;
+            for (int x = xa; x <= xb; x++) map[(size_t)y * W_ + x] = id;
+        }
+    }
+}
+
+static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
+    Hires *h = v;
+    Frame *f = h->shown;
+    if (h->found <= 0 || !f->ok || m->vmode != 0x13 || !machine_in_3d(m) || n < 2 || n > 4) return 0;
+    int w, hh;
+    if (!machine_render(m, h->low, &w, &hh) || w != 320 || hh != 200) return 0;
+    int OW = 320 * n;
+    for (int y = 0; y < 200 * n; y++) {
+        const uint32_t *src = h->low + (y / n) * 320;
+        uint32_t *dst = out + (size_t)y * OW;
+        for (int x = 0; x < OW; x++) dst[x] = src[x / n];
+    }
+    int HW = f->vw * n, HH = f->vh * n;
+    size_t need = (size_t)HW * HH;
+    if (need > h->hid_size) { free(h->hid); h->hid = malloc(need * 2); h->hid_size = h->hid ? need : 0; if (!h->hid) return 0; }
+    uint16_t *hid = h->hid;
+    /* sky and ground: the horizon at each hires pixel */
+    double gx_k = 1.0 / n;
+    double ga = 0, gb = 0, gc = 0;   /* f(x, row) = ga x + gb row + gc in game pixels, > 0 sky */
+    int fresh = h->hid_serial != f->serial || h->hid_n != n;
+    if (!fresh) { ga = h->hz[0]; gb = h->hz[1]; gc = h->hz[2]; }
+    else if (f->hz_ok) {
+        /* game point (x, y up): u = x - ox, v = (y - oy + c9c)/k, Y = -u S + v C */
+        double cu = -f->S, cv = f->C / f->k;
+        double A = f->ay * cu, B = f->ay * cv;           /* f = A u + B v' + 120 az */
+        /* y = R - row */
+        ga = A; gb = -B; gc = -A * f->ox + B * (f->R - f->oy + f->c9c) + 120 * f->az;
+        if (f->s < 0) { ga = -ga; gb = -gb; gc = -gc; }
+        double norm = sqrt(ga * ga + gb * gb);
+        if (norm > 1e-9) { ga /= norm; gb /= norm; gc /= norm; }
+        else { gc = gc > 0 ? 1e6 : -1e6; ga = gb = 0; }
+    }
+    for (int y = 0; fresh && y < HH; y++) {
+        double row = (y + 0.5) * gx_k - 0.5;
+        uint16_t *r = hid + (size_t)y * HW;
+        for (int x = 0; x < HW; x++) {
+            double col = (x + 0.5) * gx_k - 0.5;
+            r[x] = !f->hz_ok ? ID_NONE : (ga * col + gb * row + gc > 0 ? ID_SKY : ID_GROUND);
+        }
+    }
+    /* polygons in the order drawn */
+    V2 tv[64];
+    for (int i = 0; fresh && i < f->np; i++) {
+        Poly *p = &f->polys[i];
+        for (int k = 0; k < p->n; k++) {
+            V2 a = f->verts[p->first + k];
+            tv[k].x = (float)((a.x + 0.5) * n);
+            tv[k].y = (float)((f->R - a.y + 0.5) * n);
+        }
+        fill_poly(hid, HW, HH, tv, p->n, (uint16_t)i);
+    }
+    h->hid_serial = f->serial; h->hid_n = n; h->hz[0] = ga; h->hz[1] = gb; h->hz[2] = gc;
+    /* the picture */
+    int bands = m->post_fx;
+    for (int y = 0; y < HH; y++) {
+        int row = y / n, sy = f->y0 + row;
+        if (sy >= 200) break;
+        double grow = (y + 0.5) * gx_k - 0.5;
+        uint32_t *dst = out + (size_t)(sy * n + y % n) * OW + f->x0 * n;
+        const uint16_t *r = hid + (size_t)y * HW;
+        for (int x = 0; x < HW; x++) {
+            int col = x / n, pi = row * f->vw + col;
+            if (!f->vis[pi]) continue;
+            uint16_t o = f->own[pi];
+            if (o == OWN_OTHER) continue;
+            if (o == OWN_BG && !f->hz_ok) continue;
+            uint16_t id = r[x];
+            uint8_t b = f->buf[pi >> 1];
+            int nib = col & 1 ? b & 15 : b >> 4, use, skyn = pattern_nib(f->sky_word, col);
+            uint32_t c;
+            if (id == ID_NONE) use = nib;
+            else if (id == ID_SKY) {
+                if (bands && f->hz_ok) {
+                    double d = ga * ((x + 0.5) * gx_k - 0.5) + gb * grow + gc;
+                    dst[x] = bob_sky_colour(bands, d);
+                    continue;
+                }
+                use = skyn;
+            } else if (id == ID_GROUND) {
+                if (o == OWN_BG && nib != skyn) use = nib;
+                else if (f->ground_on) use = pattern_nib(f->pat[f->ground_col][row & 1], col);
+                else use = nib;
+            } else {
+                Poly *p = &f->polys[id];
+                use = o == OWN_POLY + id ? nib : pattern_nib(f->pat[p->col][(row ^ p->par) & 1], col);
+            }
+            c = f->nib_rgba[use];
+            if (m->hires_sources) {
+                uint32_t t = o == OWN_BG ? 0xFF00C000u : 0xFFC00000u;
+                c = ((c >> 1) & 0x7F7F7F) + ((t >> 1) & 0x7F7F7F) + 0xFF000000u;
+            }
+            dst[x] = c;
+        }
+    }
+    return 1;
+}
+
+static void hires_debug(void *v, Machine *m, FILE *out) {
+    Hires *h = v; (void)m;
+    Frame *f = h->shown;
+    fprintf(out, "[hires] found=%d cs=%04X frames=%llu polys=%llu proj hit=%llu miss=%llu | shown: ok=%d np=%d view %dx%d at %d,%d R=%d hz=%d s=%d ay=%.4f az=%.4f C=%.4f S=%.4f\n",
+        h->found, h->cs, (unsigned long long)h->frames, (unsigned long long)h->polys, (unsigned long long)h->hits, (unsigned long long)h->misses,
+        f->ok, f->np, f->vw, f->vh, f->x0, f->y0, f->R, f->hz_ok, f->s, f->ay, f->az, f->C, f->S);
+}
+
+const GameView bob_view = {
+    .create = hires_create,
+    .destroy = hires_destroy,
+    .scan = hires_scan,
+    .detach = hires_detach,
+    .present = hires_present,
+    .present_done = hires_present_done,
+    .breakpoint = hires_breakpoint,
+    .data_write = hires_data_write,
+    .compose = hires_compose,
+    .debug = hires_debug,
+    .state = hires_state,
+};
