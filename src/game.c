@@ -13,7 +13,7 @@
 #include "game.h"
 #include "machine.h"
 
-static void defaults(Config *c) { c->graphics = 0; c->detail = 2; }
+static void defaults(Config *c) { c->graphics = 0; c->detail = 2; c->sky_bands = 3; }
 
 static void ini_write(FILE *f, const Config *c) {
     fprintf(f,
@@ -323,5 +323,5 @@ const GameInfo GAME = {
     .scan = scan,
     .post_render = sky_bands,
     .frame_shown = frame_shown,
-    .post_help = "; Bands of colour in the sky in the flight view (VGA only): 1 = light to\n; deep blue, 2 = subtle, as SWOTL draws them, 3 = subtle, ending in the game's\n; own sky colour, 0 = the game's single sky colour\n",
+    .post_help = "; Bands of colour in the sky in the flight view (VGA only): 3 = subtle, ending\n; in the game's own sky colour (default), 2 = subtle, as SWOTL draws them,\n; 1 = light to deep blue, 0 = the game's single sky colour\n",
 };
