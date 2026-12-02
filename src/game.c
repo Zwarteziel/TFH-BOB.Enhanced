@@ -143,6 +143,10 @@ static const uint32_t sky_blue[] = {0xFFFFE896u, 0xFFFFDE75u, SKY_RGBA, 0xFFF6BA
 static const uint32_t sky_swotl[] = {0xFFF7F7BAu, 0xFFF7F7AEu, 0xFFF7F7A2u, 0xFFF7F78Au, 0xFFF7F769u,
     0xFFF7EF5Du, 0xFFF7E75Du, 0xFFF7E359u, 0xFFF7DF55u, 0xFFF7DB51u};
 static const uint8_t sky_swotl_edge[] = {3, 6, 9, 13, 18, 24, 31, 41, 54};
+/* sky_bands=3: the same subtle steps and widths, ending in the game's own
+ * sky colour (81,211,255) instead of SWOTL's: red as in SWOTL, green 28 above
+ * the sky colour at the horizon, blue full */
+static const uint32_t sky_tfh[] = {0xFFFFEFBAu, 0xFFFFEFAEu, 0xFFFFEFA2u, 0xFFFFEF8Au, 0xFFFFEF69u, 0xFFFFE75Du, 0xFFFFDF5Du, 0xFFFFDB59u, 0xFFFFD755u, 0xFFFFD351u};
 #define NB(a) (int)(sizeof a / sizeof a[0])
 #define CAM_CX 158.4
 #define CAM_CY 65.1
@@ -265,10 +269,10 @@ static void sky_bands(Machine *m, uint32_t *px, int w, int h) {
         for (int x = 0; x < w; x++) {
             if (row[x] != SKY_RGBA) continue;
             double d = use.a * x + d0;
-            if (m->post_fx == 2) {
+            if (m->post_fx == 2 || m->post_fx == 3) {
                 int band = 0;
                 while (band < NB(sky_swotl_edge) && d >= sky_swotl_edge[band]) band++;
-                row[x] = sky_swotl[band];
+                row[x] = m->post_fx == 2 ? sky_swotl[band] : sky_tfh[band];
             } else {
                 int band = d <= 0 ? 0 : (int)(d / 7.0);
                 if (band >= NB(sky_blue)) band = NB(sky_blue) - 1;
@@ -319,5 +323,5 @@ const GameInfo GAME = {
     .scan = scan,
     .post_render = sky_bands,
     .frame_shown = frame_shown,
-    .post_help = "; Bands of colour in the sky in the flight view (VGA only): 1 = light to\n; deep blue, 2 = subtle, as SWOTL draws them, 0 = the game's single sky colour\n",
+    .post_help = "; Bands of colour in the sky in the flight view (VGA only): 1 = light to\n; deep blue, 2 = subtle, as SWOTL draws them, 3 = subtle, ending in the game's\n; own sky colour, 0 = the game's single sky colour\n",
 };
