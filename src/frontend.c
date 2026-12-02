@@ -1296,6 +1296,11 @@ int main(int argc, char **argv) {
     snprintf(INI_NAME, sizeof INI_NAME, "%s-enhanced.ini", GAME.short_name);
     char ini[1200];
     snprintf(ini, sizeof ini, "%s%s", a->base, INI_NAME);
+    if (GAME.old_short_name) {   /* the project was renamed: take over the old settings */
+        char old[1200]; FILE *f = fopen(ini, "r");
+        snprintf(old, sizeof old, "%s%s-enhanced.ini", a->base, GAME.old_short_name);
+        if (f) fclose(f); else rename(old, ini);
+    }
     config_load(&a->cfg, ini);
     snprintf(a->ini_path, sizeof a->ini_path, "%s", ini);
     /* An ini file from an older version is rewritten in the current layout:
