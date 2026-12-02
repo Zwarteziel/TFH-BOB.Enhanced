@@ -25,6 +25,8 @@ typedef struct GameView {
     int (*scan)(void *v, struct Machine *m, int in_3d);
     void (*detach)(void *v, struct Machine *m);
     void (*present)(void *v, struct Machine *m, CPU *c);      /* cpu.watch_hook */
+    /* when the frame-present routine has returned (the frame is on the
+     * screen); the core also holds the frame rate there */
     void (*present_done)(void *v, struct Machine *m, CPU *c); /* cpu.ret_hook */
     void (*breakpoint)(void *v, struct Machine *m, CPU *c);   /* cpu.bp_hook */
     void (*data_write)(void *v, struct Machine *m, CPU *c, uint32_t a); /* cpu.sh_hook */
