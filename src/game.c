@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "game.h"
+#include "bob.h"
 #include "machine.h"
 
 static void defaults(Config *c) { c->graphics = 0; c->detail = 2; c->sky_bands = 3; }
@@ -120,20 +121,11 @@ static void frame_estimate(Machine *m) {
  * every sky pixel gets a shade by its distance from the horizon: light at
  * the horizon, deeper blue above, in steps of 7 pixels.
  *
- * The horizon comes from the attitude of the view: the code that sets up the
- * camera each frame copies the pitch (+90 degrees, 65536 = 360) to a word and
- * the roll (negated) to another (1.0: DS:A020 and DS:A146; found through that
- * code). A line through the screen follows from those with the game's
- * projection, measured on 60 frames of a flight: centre 158.4,65.1, scale
- * -127.3 / -113.0 pixels, camera 3.9 degrees down (median error 1.2 pixels).
- * Pitch and roll are noted when the game presents a frame (frame_shown), so
- * the bands belong to the frame on the screen, not to the one being drawn.
- * That holds for the forward view. The other views (keypad 1-9 but 8, while
- * held; the game keeps the key in a word, 1.0 DS:C4CA, found through the code
- * that picks the view) show the horizon elsewhere: there it is taken from
- * the picture, where the sky colour meets sea or land (and kept for half a
- * second when it leaves the picture). Only the picture changes, not the
- * game. */
+ * The horizon is the game's own: the camera matrix says which camera
+ * directions are level with the ground, the projection where they land on
+ * the screen (see hires.c and bob.h). Both are read when the game presents
+ * a frame (frame_shown), so the bands belong to the frame on the screen.
+ * This holds in every view. Only the picture changes, not the game. */
 #define SKY_RGBA 0xFFFFD351u /* R 81, G 211, B 255 */
 /* sky_bands=1: seven shades from light to deep blue, 7 pixels each */
 static const uint32_t sky_blue[] = {0xFFFFE896u, 0xFFFFDE75u, SKY_RGBA, 0xFFF6BA3Cu, 0xFFE8A02Cu, 0xFFD68620u, 0xFFC26E18u};
@@ -148,75 +140,17 @@ static const uint8_t sky_swotl_edge[] = {3, 6, 9, 13, 18, 24, 31, 41, 54};
  * the sky colour at the horizon, blue full */
 static const uint32_t sky_tfh[] = {0xFFFFEFBAu, 0xFFFFEFAEu, 0xFFFFEFA2u, 0xFFFFEF8Au, 0xFFFFEF69u, 0xFFFFE75Du, 0xFFFFDF5Du, 0xFFFFDB59u, 0xFFFFD755u, 0xFFFFD351u};
 #define NB(a) (int)(sizeof a / sizeof a[0])
-#define CAM_CX 158.4
-#define CAM_CY 65.1
-#define CAM_FX (-127.3)
-#define CAM_FY (-113.0)
-#define CAM_TILT (-0.0675)
-
-static const uint16_t sig_att[] = {0xD1, 0xE7, 0x8B, 0x85, W, W, 0xA3, W, W, 0x8B, 0x85, W, W, 0xA3, W, W,
-    0x8B, 0x85, W, W, 0xF7, 0xD8, 0xA3, W, W};
-static uint32_t att_code;
-static uint16_t att_pitch, att_roll;
-static const uint16_t sig_view[] = {0x83, 0x3E, W, W, 0x01, 0x74, 0x15, 0x83, 0x3E, W, W, 0x37, 0x74, 0x0E, 0x83, 0x3E, W, W, 0x31, 0x74, 0x07, 0x83, 0x3E, W, W, 0x34};
-static uint32_t view_code;
-static uint16_t view_key;
-static int shown_ok, shown_view; static int16_t shown_pitch, shown_roll; /* noted at the last present */
-
-static void find_attitude(Machine *m) {
-    size_t n = sizeof sig_att / 2, nv = sizeof sig_view / 2;
-    if (!att_code || !match(m->mem + att_code, sig_att, n)) {
-        att_code = 0;
-        for (uint32_t a = 0x500; a < 0xA0000 - n; a++)
-            if (m->mem[a] == 0xD1 && match(m->mem + a, sig_att, n)) {
-                att_code = a;
-                att_pitch = (uint16_t)(m->mem[a + 14] | m->mem[a + 15] << 8);
-                att_roll = (uint16_t)(m->mem[a + 23] | m->mem[a + 24] << 8);
-                break;
-            }
-    }
-    if (!view_code || !match(m->mem + view_code, sig_view, nv)) {
-        view_code = 0;
-        for (uint32_t a = 0x500; a < 0xA0000 - nv; a++)
-            if (m->mem[a] == 0x83 && match(m->mem + a, sig_view, nv)) {
-                view_code = a; view_key = (uint16_t)(m->mem[a + 2] | m->mem[a + 3] << 8);
-                break;
-            }
-    }
-}
+static BobVars bv;
+static int bv_found;            /* 1 found, 0 not yet, -1 unknown version */
+static BobHorizon shown_hz;     /* the horizon of the frame on the screen */
 
 static void frame_shown(Machine *m) {
-    static int tries;
-    if (!m->post_fx) return;
-    if ((!att_code || !view_code) && (tries++ & 63) == 0) find_attitude(m);  /* not every frame */
-    shown_ok = att_code && view_code && m->present_ds;
-    if (!shown_ok) return;
-    const uint8_t *ds = m->mem + ((uint32_t)m->present_ds << 4);
-    shown_pitch = (int16_t)((ds[att_pitch] | ds[att_pitch + 1] << 8) - 16384);
-    shown_roll = (int16_t)(ds[att_roll] | ds[att_roll + 1] << 8);
-    int key = ds[view_key] | ds[view_key + 1] << 8;
-    shown_view = key >= '1' && key <= '9' && key != '8';
-}
-
-static int is_ground(uint32_t c) {
-    int r = c & 0xFF, g = c >> 8 & 0xFF, b = c >> 16 & 0xFF;
-    return (b > 120 && r < 100 && g < 100) || (g > r + 20 && g > b + 20);
-}
-
-/* horizon as A x + B y + C (pixels, > 0 on the sky side, |(A,B)| = 1) */
-typedef struct { double a, b, c; } Line;
-
-static int attitude_line(Machine *m, Line *l) {
-    (void)m;
-    if (!shown_ok) return 0;
-    double u = 6.283185307179586 / 65536, ph = shown_roll * u, th = shown_pitch * u + CAM_TILT;
-    /* cos th (sin ph (x-cx)/fx + cos ph (y-cy)/fy) - sin th > 0 is sky */
-    double a = cos(th) * sin(ph) / CAM_FX, b = cos(th) * cos(ph) / CAM_FY;
-    double c = -a * CAM_CX - b * CAM_CY - sin(th);
-    double k = sqrt(a * a + b * b);
-    if (k < 1e-6) k = 1e-6;   /* straight up or down: horizon far away */
-    l->a = a / k; l->b = b / k; l->c = c / k;
-    return 1;
+    static unsigned tries;
+    shown_hz.ok = 0;
+    if (!m->post_fx || m->vmode != 0x13 || !m->present_ds) return;
+    if (bv_found > 0 && m->mem[bv.base + bv.o_cam] != 0x2B) bv_found = 0;   /* overlay reloaded */
+    if (!bv_found && (tries++ & 63) == 0) bv_found = bob_find(&bv, m);         /* not every frame */
+    if (bv_found > 0) bob_horizon(&bv, m, m->present_ds, &shown_hz);
 }
 
 /* the colour of the sky d pixels above the horizon, for sky_bands=mode */
@@ -232,56 +166,16 @@ uint32_t bob_sky_colour(int mode, double d) {
 }
 
 static void sky_bands(Machine *m, uint32_t *px, int w, int h) {
-    static Line pic; static double pic_t = -1e9; /* last horizon from the picture (other views) */
-    if (w != 320) return;                         /* VGA only */
-    int nsky = 0;
-    for (int i = 0; i < w * h; i += 7) nsky += px[i] == SKY_RGBA;
-    if (!nsky) return;
-    /* the horizon in the picture: first sky/ground meeting in every other column */
-    static int hx[160]; static double hy[160];
-    int nh = 0;
-    for (int x = 0; x < w; x += 2)
-        for (int y = 1; y < h; y++) {
-            uint32_t a = px[(y - 1) * w + x], b = px[y * w + x];
-            if ((a == SKY_RGBA && is_ground(b)) || (is_ground(a) && b == SKY_RGBA)) { hx[nh] = x; hy[nh] = y - 0.5; nh++; break; }
-        }
-    Line att, use;
-    int have_att = attitude_line(m, &att) && !shown_view, from_pic = 0;
-    if (have_att) pic_t = -1e9;   /* forward view: the attitude decides */
-    else if (nh >= 8) {
-        {
-            /* not the forward view (or no attitude): fit the picture */
-            double k = 0, c = 0;
-            for (int pass = 0; pass < 2; pass++) {
-                double sx = 0, sy = 0, sxx = 0, sxy = 0; int n = 0;
-                for (int i = 0; i < nh; i++) {
-                    if (pass && fabs(hy[i] - (k * hx[i] + c)) > 3) continue;
-                    sx += hx[i]; sy += hy[i]; sxx += (double)hx[i] * hx[i]; sxy += hx[i] * hy[i]; n++;
-                }
-                if (n < 6 || n * sxx - sx * sx == 0) break;
-                k = (n * sxy - sx * sy) / (n * sxx - sx * sx);
-                c = (sy - k * sx) / n;
-            }
-            /* y = kx + c as a line; the sky side is where most sky is */
-            double norm = 1 / sqrt(1 + k * k), sum = 0;
-            pic.a = k * norm; pic.b = -norm; pic.c = c * norm;
-            for (int i = 0; i < w * h; i += 13)
-                if (px[i] == SKY_RGBA) sum += pic.a * (i % w) + pic.b * (i / w) + pic.c;
-            if (sum < 0) { pic.a = -pic.a; pic.b = -pic.b; pic.c = -pic.c; }
-            pic_t = m->time_us;
-            from_pic = 1;
-        }
-    }
-    if (have_att) use = att;
-    else if (from_pic || (m->time_us - pic_t < 500000.0)) use = pic;
-    else { use.a = use.b = 0; use.c = 1e9; }  /* nothing known: top band */
-    for (int y = 0; y < h; y++) {
+    if (w != 320 || h != 200 || !shown_hz.ok) return;   /* VGA only */
+    const BobHorizon *z = &shown_hz;
+    int x1 = z->x0 + z->w, y1 = z->y0 + z->h;
+    if (x1 > w) x1 = w;
+    if (y1 > h) y1 = h;
+    for (int y = z->y0; y < y1; y++) {
         uint32_t *row = px + y * w;
-        double d0 = use.b * y + use.c;
-        for (int x = 0; x < w; x++) {
-            if (row[x] != SKY_RGBA) continue;
-            row[x] = bob_sky_colour(m->post_fx, use.a * x + d0);
-        }
+        double d0 = z->l[1] * y + z->l[2];
+        for (int x = z->x0; x < x1; x++)
+            if (row[x] == SKY_RGBA) row[x] = bob_sky_colour(m->post_fx, z->l[0] * x + d0);
     }
 }
 
