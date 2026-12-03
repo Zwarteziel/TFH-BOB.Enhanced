@@ -58,7 +58,9 @@ typedef struct GameInfo {
     double default_fps;
     /* 1 = the game calibrates the joystick at start (centre, upper left, lower
      * right, each confirmed with the button) and the core answers that for
-     * the player; 0 = the game does not, and the stick is passed on as is */
+     * the player; 2 = the same with the centre once more at the end; 0 = the
+     * game does not, and the stick is passed on as is. A profile can also
+     * set machine.joy_autocal itself when it sees the game ask. */
     int joy_autocal;
     /* 1 = the game's menus are driven by the joystick (move to step through
      * the choices, button to select): in menus the gamepad and flight stick
