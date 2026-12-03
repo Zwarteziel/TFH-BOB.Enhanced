@@ -4,7 +4,7 @@
 
 Version 0.1.22
 
-In 1989 Lucasfilm <img width="2560" height="1440" alt="BOB-Enhanced 2026-12-03 20-31-59-66" src="https://github.com/user-attachments/assets/a089186c-d1f0-40d7-8f39-1d4841de0544" /> released **Their Finest Hour: The Battle of Britain**,
+In 1989 Lucasfilm Games released **Their Finest Hour: The Battle of Britain**,
 Lawrence Holland's sequel to Battlehawks 1942. You fly for the RAF or the
 Luftwaffe in the summer of 1940, in fighters such as the Spitfire, Hurricane
 and Bf 109, or in the bombers of the time, from single missions to a full
