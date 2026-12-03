@@ -74,6 +74,7 @@ typedef struct {
     uint32_t base;              /* CS << 4 */
     uint16_t o_proj, o_proj_ret, o_p, o_cam, o_bg, o_clip, o_poly, o_poly_ret, o_line, o_line_ret;
     int line_active; uint64_t lines;
+    unsigned tries;
     /* variables (DS offsets), read from the code */
     uint16_t v_a, v_b, v_s4, v_s6, v_ox1, v_ox2, v_oy1, v_oy2, v_c9c, v_c9e, v_f86, v_f88;
     uint16_t v_ay, v_ays, v_az, v_azs;
@@ -435,6 +436,12 @@ static void track(Hires *h, Machine *m, uint32_t a, uint32_t b, uint32_t size) {
 
 static void hires_present(void *v, Machine *m, CPU *c) {
     Hires *h = v;
+    if (h->found == 0 && m->vmode == 0x13 && h->tries++ % 30 == 0) {
+        /* switched on in flight: look for the routines now, not at the next scan */
+        int r = find_all(h, m);
+        if (r > 0) { h->found = 1; attach(h, m); }
+        else if (r < 0) h->found = -1;
+    }
     if (h->found <= 0 || m->vmode != 0x13) return;
     uint32_t sp = ((uint32_t)c->s[SS] << 4) + c->r[SP];
     uint32_t nb = ((uint32_t)rd16(m, sp + 6) << 4) + rd16(m, sp + 4);
@@ -557,6 +564,18 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
         uint32_t *dst = out + (size_t)y * OW;
         for (int x = 0; x < OW; x++) dst[x] = src[x / n];
     }
+    /* does the screen still show this frame? (not, for example, when the
+     * map has just been opened: the game keeps the 3D view in memory) */
+    int bad = 0, tot = 0;
+    for (int row = 0; row < f->vh && f->y0 + row < 200; row += 3)
+        for (int col = row % 5; col < f->vw; col += 5) {
+            if (!f->vis[row * f->vw + col]) continue;
+            int nib = buf_nib(f, col, row);
+            if (nib == pattern_nib(f->sky_word, col)) continue;   /* the sky bands change those */
+            tot++;
+            bad += ((h->low[(f->y0 + row) * 320 + f->x0 + col] ^ f->nib_rgba[nib]) & 0xFFFFFF) != 0;
+        }
+    if (tot > 50 && bad * 10 > tot) return 1;   /* only enlarged */
     int HW = f->vw * n, HH = f->vh * n;
     size_t need = (size_t)HW * HH;
     if (need > h->hid_size) { free(h->hid); h->hid = malloc(need * 2); h->hid_size = h->hid ? need : 0; if (!h->hid) return 0; }
