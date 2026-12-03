@@ -180,7 +180,19 @@ static void sky_bands(Machine *m, uint32_t *px, int w, int h) {
     }
 }
 
+/* The Air Combat Classics edition (1993) adds a last step to the joystick
+ * calibration: centre the stick once more. Answered for the player too. */
+static void classics_calibration(Machine *m) {
+    static const char ask[] = "lower right\n\0then click button.\0\0Center joystick";
+    static int looked;
+    if (m->joy_autocal != 1 || looked > 30) return;   /* only in the first half minute */
+    looked++;
+    for (uint32_t a = 0x500; a < 0xA0000 - sizeof ask; a++)
+        if (m->mem[a] == 'l' && !memcmp(m->mem + a, ask, sizeof ask - 1)) { m->joy_autocal = 2; return; }
+}
+
 static void scan(Machine *m) {
+    classics_calibration(m);
     frame_estimate(m);
     int vga = m->vmode == 0x13;
     const uint16_t *sig = vga ? sig_vga : sig_ega;

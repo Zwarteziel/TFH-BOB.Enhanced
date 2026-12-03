@@ -9,7 +9,7 @@ Early test version (0.1.x). It uses the shared core of [Lucasfilm WW2 Air Combat
 1. Put `BOB-Enhanced.exe` in the folder with the game: `BOB.EXE` and the `FLTS`, `PI` and `SCREENS` folders (installed with `INSTALL.BAT`, or copied from the original disks).
 2. Start `BOB-Enhanced.exe`. The first start writes `bob-enhanced.ini` with all settings and an explanation for each. Until version 0.1.14 the program was called Their Finest Hour Enhanced (`TFH-Enhanced.exe`). Its settings file `tfh-enhanced.ini` can be renamed to `bob-enhanced.ini` to keep the settings.
 
-Works with version 1.0 (October 1989) and the 1.1 update (July 1990). The program answers the game's joystick question and calibration for you.
+Works with version 1.0 (October 1989), the 1.1 update (July 1990) and the version in the Air Combat Classics bundle (1993). The program answers the game's joystick question and calibration for you.
 
 ## Sky
 
@@ -17,7 +17,7 @@ Their Finest Hour paints its whole sky in one colour. Bands of colour as in SWOT
 
 ## High resolution (experimental)
 
-`hires=4` in the ini file (or Ctrl+F4 in flight) draws the 3D view at four times the resolution (`hires=2` and `3` also work): the horizon, the sky bands, sea, land, fields and other polygons get sharp edges, at their exact position instead of rounded to the game's pixels. The colours and dither patterns stay the game's own. Aircraft, bullets, lines and the cockpit are drawn as the game draws them, only enlarged. While the game draws a frame, the program notes what it draws where: the horizon follows from the camera, and each polygon's corners from the game's own projection, done again with fractions. VGA only; works with 1.0 and 1.1. Ctrl+F3 tints the redrawn parts (green: sky and ground, red: polygons) and shows anything the game draws with its line routine in cyan, for testing. Off by default (`hires=0`).
+`hires=4` in the ini file (or Ctrl+F4 in flight) draws the 3D view at four times the resolution (`hires=2` and `3` also work): the horizon, the sky bands, sea, land, fields and other polygons get sharp edges, at their exact position instead of rounded to the game's pixels. The colours and dither patterns stay the game's own. Aircraft, bullets, lines and the cockpit are drawn as the game draws them, only enlarged. While the game draws a frame, the program notes what it draws where: the horizon follows from the camera, and each polygon's corners from the game's own projection, done again with fractions. VGA only; works with all three versions. Ctrl+F3 tints the redrawn parts (green: sky and ground, red: polygons) and shows anything the game draws with its line routine in cyan, for testing. Off by default (`hires=0`).
 
 ## Speed
 
