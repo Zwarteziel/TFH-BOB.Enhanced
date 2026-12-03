@@ -149,7 +149,7 @@ static void frame_shown(Machine *m) {
     shown_hz.ok = 0;
     if (!m->post_fx || m->vmode != 0x13 || !m->present_ds) return;
     if (bv_found > 0 && m->mem[bv.base + bv.o_cam] != 0x2B) bv_found = 0;   /* overlay reloaded */
-    if (!bv_found && (tries++ & 63) == 0) bv_found = bob_find(&bv, m);         /* not every frame */
+    if (bv_found <= 0 && (tries++ & 63) == 0) bv_found = bob_find(&bv, m);     /* not every frame */
     if (bv_found > 0) bob_horizon(&bv, m, m->present_ds, &shown_hz);
 }
 

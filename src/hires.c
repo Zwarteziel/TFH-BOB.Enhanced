@@ -129,9 +129,9 @@ static const uint16_t sig_cam[] = {0x2B, 0x1E, W, W, 0x1B, 0x06, W, W, 0xA3, W, 
 static const uint16_t sig_bg[] = {0x55, 0x8B, 0xEC, 0x1E, 0x56, 0x57, 0xA1, W, W, 0xD1, 0xE0, 0xD1, 0xE0, 0xA3, W, W,
     0xFC, 0xA1, W, W, 0xA3, W, W, 0xA1, W, W, 0xA3, W, W, 0x8B, 0x46, 0x06, 0xBF};
 
-int bob_find(BobVars *v, Machine *m) {
-    long a = find(m, 0x500, 0xA0000, sig_caller, sizeof sig_caller / 2);
-    if (a < 0) return 0;
+/* the routines and variables, from one place where the game calls the
+ * polygon clipper and filler */
+static int find_at(BobVars *v, Machine *m, long a) {
     uint16_t cs = rd16(m, (uint32_t)a + 7), cs2 = rd16(m, (uint32_t)a + 31);
     if (cs != cs2) return -1;
     v->cs = cs; v->base = (uint32_t)cs << 4;
@@ -185,6 +185,18 @@ int bob_find(BobVars *v, Machine *m) {
     return 1;
 }
 
+int bob_find(BobVars *v, Machine *m) {
+    /* every match, until one checks out: memory can also hold old copies */
+    int r = 0;
+    for (long a = 0x500; (a = find(m, (uint32_t)a, 0xA0000, sig_caller, sizeof sig_caller / 2)) >= 0; a++) {
+        BobVars t;
+        int q = find_at(&t, m, a);
+        if (q > 0) { *v = t; return 1; }
+        if (q < 0) r = -1;
+    }
+    return r;
+}
+
 static int find_all(Hires *h, Machine *m) {
     int r = bob_find(&h->bv, m);
     if (r <= 0) return r;
@@ -229,7 +241,7 @@ static int hires_scan(void *v, Machine *m, int in_3d) {
         else { attach(h, m); return 1; }
     }
     if (!in_3d) return 0;
-    int r = find_all(h, m);
+    int r = find_all(h, m);   /* also after "not supported": try again */
     if (r > 0) { h->found = 1; attach(h, m); }
     else if (r < 0) h->found = -1;
     return h->found > 0;
@@ -464,7 +476,7 @@ static void track(Hires *h, Machine *m, uint32_t a, uint32_t b, uint32_t size) {
 
 static void hires_present(void *v, Machine *m, CPU *c) {
     Hires *h = v;
-    if (h->found == 0 && m->vmode == 0x13 && h->tries++ % 30 == 0) {
+    if (h->found <= 0 && m->vmode == 0x13 && h->tries++ % 30 == 0) {
         /* switched on in flight: look for the routines now, not at the next scan */
         int r = find_all(h, m);
         if (r > 0) { h->found = 1; attach(h, m); }
