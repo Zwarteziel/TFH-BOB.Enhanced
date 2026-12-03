@@ -413,6 +413,11 @@ static uint8_t vga_in(Machine *m, uint16_t port) {
 }
 
 /* ------------------------------------------------------------------ ports */
+/* the automatic joystick calibration is still going on */
+static int joy_cal_active(const Machine *m) {
+    return m->joy_autocal && m->joy_cal_step < 3 * (m->joy_autocal >= 2 ? 4 : 3);
+}
+
 static uint8_t port_in(void *h, uint16_t port) {
     Machine *m = h;
     switch (port) {
@@ -435,7 +440,7 @@ static uint8_t port_in(void *h, uint16_t port) {
         m->joy_reads++;
         io_delay(m, 1.0); /* an ISA I/O read takes about a microsecond */
         uint8_t v = 0xF0;
-        int cal = m->joy_autocal && m->joy_cal_step < 9;
+        int cal = joy_cal_active(m);
         uint8_t btn = cal ? (uint8_t)m->joy_cal_btn : m->joy_buttons;
         for (int b = 0; b < 4; b++) if (btn & (1 << b)) v &= (uint8_t)~(0x10 << b);
         /* The one-shot timers are modelled in port reads rather than time, so
@@ -507,7 +512,7 @@ static void port_out(void *h, uint16_t port, uint8_t v) {
     case 0x201:
         m->joy_trigger_us = now_us(m); m->joy_triggers++; m->joy_reads_at_trigger = m->joy_reads;
         if (m->joy_triggers == 1) { m->joy_cal_t = m->time_us; m->joy_cal_trig = 1; }
-        { int t = GAME.menu_joystick && !machine_in_3d(m) && !(m->joy_autocal && m->joy_cal_step < 9); machine_joystick_menu(m, t); }
+        { int t = GAME.menu_joystick && !machine_in_3d(m) && !joy_cal_active(m); machine_joystick_menu(m, t); }
         if (m->joy_menu_taps) joy_menu_tap(m);
         return;
     case 0x388: case 0x228: case 0x220: case 0x222: m->opl_index = v;
@@ -652,12 +657,13 @@ const uint8_t *machine_font8x8(void) { return &font8x8[0][0]; }
 int machine_mouse_active(Machine *m) { return m->time_us - m->mouse_last_poll_us < 300000.0; }
 
 /* ------------------------------------------------------------------ run */
-/* The game asks to centre the stick, then upper-left, then lower-right, each
- * confirmed with the fire button. Answer that automatically, paced by the
- * game's own joystick polling. */
+/* The game asks to centre the stick, then upper-left, then lower-right (and
+ * with joy_autocal=2 the centre once more), each confirmed with the fire
+ * button. Answer that automatically, paced by the game's own joystick
+ * polling. */
 static void joy_autocal_update(Machine *m) {
-    static const float tx[3] = {0, -1, 1}, ty[3] = {0, -1, 1};
-    if (!m->joy_autocal || m->joy_cal_step >= 9 || !m->joy_triggers) return;
+    static const float tx[4] = {0, -1, 1, 0}, ty[4] = {0, -1, 1, 0};
+    if (!joy_cal_active(m) || !m->joy_triggers) return;
     if (m->su_i < m->su_n) return; /* start-up keys first */
     int target = m->joy_cal_step / 3, phase = m->joy_cal_step % 3;
     double el = m->time_us - m->joy_cal_t;
@@ -669,7 +675,7 @@ static void joy_autocal_update(Machine *m) {
     else { m->joy_cal_btn = 0; advance = polls >= 8 && el > 400000; }
     if (advance) {
         m->joy_cal_step++; m->joy_cal_t = m->time_us; m->joy_cal_trig = m->joy_triggers;
-        if (m->joy_cal_step == 9) machine_logf(m, 0, "joystick calibration answered automatically\n");
+        if (!joy_cal_active(m)) machine_logf(m, 0, "joystick calibration answered automatically\n");
     }
 }
 
