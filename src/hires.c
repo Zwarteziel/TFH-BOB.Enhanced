@@ -45,7 +45,7 @@ uint32_t bob_sky_colour(int mode, double d);   /* game.c: sky band at d pixels a
 #define HASH_SIZE 4096
 #define W 0x100
 
-enum { OWN_OTHER = 0, OWN_BG = 1, OWN_POLY = 2 };   /* owner: 2 + polygon number */
+enum { OWN_OTHER = 0, OWN_BG = 1, OWN_POLY = 2, OWN_LINE = 0xFFF0 };   /* owner: 2 + polygon number */
 enum { ID_SKY = 0xFFFF, ID_GROUND = 0xFFFE, ID_NONE = 0xFFFD };
 
 typedef struct { float x, y; } V2;
@@ -72,7 +72,8 @@ typedef struct {
     int found;                  /* 1 = routines found, -1 = not supported, 0 = not yet */
     uint16_t cs, ds;
     uint32_t base;              /* CS << 4 */
-    uint16_t o_proj, o_proj_ret, o_p, o_cam, o_bg, o_clip, o_poly, o_poly_ret;
+    uint16_t o_proj, o_proj_ret, o_p, o_cam, o_bg, o_clip, o_poly, o_poly_ret, o_line, o_line_ret;
+    int line_active; uint64_t lines;
     /* variables (DS offsets), read from the code */
     uint16_t v_a, v_b, v_s4, v_s6, v_ox1, v_ox2, v_oy1, v_oy2, v_c9c, v_c9e, v_f86, v_f88;
     uint16_t v_ay, v_ays, v_az, v_azs;
@@ -150,6 +151,8 @@ static int find_all(Hires *h, Machine *m) {
     if (m->mem[b + (uint16_t)(h->o_proj + 0x72)] != 0xE8) return -1;
     h->o_proj_ret = (uint16_t)(h->o_proj + 0x75);
     h->o_p = (uint16_t)(h->o_proj_ret + rd16(m, b + (uint16_t)(h->o_proj + 0x73)));
+    h->o_line = (uint16_t)(h->o_proj + 0x79); h->o_line_ret = (uint16_t)(h->o_line + 0x228);
+    if (m->mem[b + h->o_line] != 0x55 || m->mem[b + h->o_line_ret] != 0xCB) return -1;
     uint16_t P = h->o_p, C = h->o_cam, G = h->o_bg;
     OPND(b, P + 0x21, h->v_f86, 0xF7, 0x06);
     OPND(b, P + 0x5D, h->v_f88, 0xF7, 0x06);
@@ -184,7 +187,7 @@ static int find_all(Hires *h, Machine *m) {
     OPND(b, o + 0x81, h->v_ctab, 0x2E, 0x03, 0x1E);
     OPND(b, o + 0x86, h->v_ctab2, 0x2E, 0x8A, 0x87);
     memset(h->bpmap, 0, sizeof h->bpmap);
-    const uint16_t bps[] = {h->o_proj, h->o_proj_ret, h->o_clip, h->o_poly, h->o_poly_ret, h->o_bg};
+    const uint16_t bps[] = {h->o_proj, h->o_proj_ret, h->o_clip, h->o_poly, h->o_poly_ret, h->o_bg, h->o_line, h->o_line_ret};
     for (size_t i = 0; i < sizeof bps / sizeof bps[0]; i++) h->bpmap[bps[i] >> 3] |= (uint8_t)(1 << (bps[i] & 7));
     return 1;
 }
@@ -364,6 +367,8 @@ static void hires_breakpoint(void *v, Machine *m, CPU *c) {
     else if (ip == h->o_poly) on_poly(h, m, c);
     else if (ip == h->o_poly_ret) h->active = -1;
     else if (ip == h->o_bg) on_bg(h, m, c);
+    else if (ip == h->o_line) { h->line_active = 1; h->lines++; }
+    else if (ip == h->o_line_ret) h->line_active = 0;
 }
 
 /* ------------------------------------------------------ write tracking */
@@ -385,7 +390,7 @@ static void resolve(Hires *h, Machine *m, uint32_t i) {
     for (int k = 0; k < 2; k++) {
         int sh = k ? 0 : 4, nn = now >> sh & 15, on = old >> sh & 15;
         int take = nn != on || tag == OWN_BG;
-        if (!take && tag >= OWN_POLY) {
+        if (!take && tag >= OWN_POLY && tag < OWN_LINE) {
             /* unchanged: still the polygon's own colour there? (edges of a
              * span are written with a mask that keeps the neighbours) */
             Poly *p = &h->cur->polys[tag - OWN_POLY];
@@ -406,6 +411,7 @@ static void hires_data_write(void *v, Machine *m, CPU *c, uint32_t a) {
         /* the polygon filler (DDD8 up to its span routine) or sky and ground */
         if (h->active >= 0 && (uint16_t)(c->ip - h->o_poly) < 0x6A0) tag = (uint16_t)(OWN_POLY + h->active);
         else if ((uint16_t)(c->ip - h->o_bg) < 0x620) tag = OWN_BG;
+        else if (h->line_active) tag = OWN_LINE;
     }
     for (uint32_t j = i; j <= i + 1 && j < h->len; j++) {
         resolve(h, m, j);
@@ -500,7 +506,7 @@ reset:
     f = h->cur;
     f->np = 0; f->nv = 0; f->ok = 0;
     for (int i = 0; i < 64; i++) { f->pat[i][0] = rd16(m, d + (uint16_t)(h->v_pat + i * 4)); f->pat[i][1] = rd16(m, d + (uint16_t)(h->v_pat + i * 4 + 2)); }
-    h->hz_ok = 0; h->active = -1; h->pre_ok = 0;
+    h->hz_ok = 0; h->active = -1; h->pre_ok = 0; h->line_active = 0;
     h->gen++;
     if (!h->gen) h->gen = 1;
 }
@@ -604,6 +610,7 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
             if (!f->vis[pi]) continue;
             uint16_t o = f->own[pi];
             if (o == OWN_OTHER) continue;
+            if (o == OWN_LINE) { if (m->hires_sources) dst[x] = 0xFF00FFFFu; continue; }
             if (o == OWN_BG && !f->hz_ok) continue;
             uint16_t id = r[x];
             uint8_t b = f->buf[pi >> 1];
@@ -639,8 +646,15 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
 static void hires_debug(void *v, Machine *m, FILE *out) {
     Hires *h = v; (void)m;
     Frame *f = h->shown;
-    fprintf(out, "[hires] found=%d cs=%04X frames=%llu polys=%llu proj hit=%llu miss=%llu | shown: ok=%d np=%d view %dx%d at %d,%d R=%d hz=%d s=%d ay=%.4f az=%.4f C=%.4f S=%.4f\n",
-        h->found, h->cs, (unsigned long long)h->frames, (unsigned long long)h->polys, (unsigned long long)h->hits, (unsigned long long)h->misses,
+    if (getenv("LWAC_HPOLY"))
+        for (int i = 0; i < f->np; i++) {
+            Poly *p = &f->polys[i];
+            fprintf(out, "[poly] %d col=%d par=%d n=%d:", i, p->col, p->par, p->n);
+            for (int k = 0; k < p->n; k++) fprintf(out, " (%.2f,%.2f)", f->verts[p->first + k].x, f->verts[p->first + k].y);
+            fprintf(out, "\n");
+        }
+    fprintf(out, "[hires] lines=%llu found=%d cs=%04X frames=%llu polys=%llu proj hit=%llu miss=%llu | shown: ok=%d np=%d view %dx%d at %d,%d R=%d hz=%d s=%d ay=%.4f az=%.4f C=%.4f S=%.4f\n",
+        (unsigned long long)h->lines, h->found, h->cs, (unsigned long long)h->frames, (unsigned long long)h->polys, (unsigned long long)h->hits, (unsigned long long)h->misses,
         f->ok, f->np, f->vw, f->vh, f->x0, f->y0, f->R, f->hz_ok, f->s, f->ay, f->az, f->C, f->S);
 }
 

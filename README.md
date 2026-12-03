@@ -17,7 +17,7 @@ Their Finest Hour paints its whole sky in one colour. Bands of colour as in SWOT
 
 ## High resolution (experimental)
 
-`hires=4` in the ini file (or Ctrl+F4 in flight) draws the 3D view at four times the resolution (`hires=2` and `3` also work): the horizon, the sky bands, sea, land, fields and other polygons get sharp edges, at their exact position instead of rounded to the game's pixels. The colours and dither patterns stay the game's own. Aircraft, bullets, lines and the cockpit are drawn as the game draws them, only enlarged. While the game draws a frame, the program notes what it draws where: the horizon follows from the camera, and each polygon's corners from the game's own projection, done again with fractions. VGA only; works with 1.0 and 1.1. Ctrl+F3 tints the redrawn parts (green: sky and ground, red: polygons), for testing. Off by default (`hires=0`).
+`hires=4` in the ini file (or Ctrl+F4 in flight) draws the 3D view at four times the resolution (`hires=2` and `3` also work): the horizon, the sky bands, sea, land, fields and other polygons get sharp edges, at their exact position instead of rounded to the game's pixels. The colours and dither patterns stay the game's own. Aircraft, bullets, lines and the cockpit are drawn as the game draws them, only enlarged. While the game draws a frame, the program notes what it draws where: the horizon follows from the camera, and each polygon's corners from the game's own projection, done again with fractions. VGA only; works with 1.0 and 1.1. Ctrl+F3 tints the redrawn parts (green: sky and ground, red: polygons) and shows anything the game draws with its line routine in cyan, for testing. Off by default (`hires=0`).
 
 ## Speed
 
