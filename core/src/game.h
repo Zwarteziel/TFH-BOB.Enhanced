@@ -40,6 +40,10 @@ typedef struct GameInfo {
     const char *short_name;   /* "tfh": tfh-enhanced.ini, tfh-rec-0001.avi, tfh0001.bmp */
     /* window icon: RGBA pixels (0xAARRGGBB), largest first, sizes in icon_size
      * (0 ends the list); NULL = none (Windows also takes the .exe's icon) */
+    /* keys for the look-around views of the right stick and the hat, by
+     * direction: right, up-right, up, up-left, left, down-left, down,
+     * down-right, then forward (scancodes); NULL = the numeric keypad */
+    const int *look_keys;
     const uint32_t *const *icon;
     const int *icon_size;
     const char *exe[4];       /* the game's program, tried in this order; NULL ends */

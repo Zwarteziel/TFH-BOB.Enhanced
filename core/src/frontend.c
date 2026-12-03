@@ -208,7 +208,7 @@ static void config_write(const char *path, const Config *c) {
     fprintf(f, "\n");
     fprintf(f,
         "[gamepad]\n"
-        "; Left stick = joystick. Right stick = look around (numeric keypad views).\n"
+        "; Left stick = joystick. Right stick = look around (the views on the keypad or number keys).\n"
         "; Values: joy1..joy4 (joystick buttons) or a key: A-Z, 0-9, F1-F12, KP0-KP9,\n"
         "; ENTER, SPACE, ESC, TAB, PLUS, MINUS, UP, DOWN, LEFT, RIGHT, with optional\n"
         "; ALT+ / CTRL+ / SHIFT+ prefix. KEY1/KEY2 = press KEY1, send KEY2 on release.\n");
@@ -261,7 +261,7 @@ static void config_write(const char *path, const Config *c) {
         "; Analog rudder (pedals or a twist grip; needs advanced=1)\n"
         "axis_rudder=%d\n"
         "deadzone=%g\n"
-        "; Hat switch looks around in flight (numeric keypad views): 0 or 1\n"
+        "; Hat switch looks around in flight (the game's view keys): 0 or 1\n"
         "hat_views=%d\n"
         "; Buttons, numbered from 1. Same values as for the gamepad buttons. In menus\n"
         "; button 1 and 2 click the mouse, as A and B on a gamepad.\n",
@@ -957,7 +957,9 @@ static void pad_release_all(App *a) {
     for (int b = 0; b < 32; b++) if (a->pad_route[b]) pad_button(a, b, 0);
 }
 
-static const int view_keys[8] = {0x4D, 0x49, 0x4C, 0x47, 0x4B, 0x4F, 0x50, 0x51}; /* R, UR, up=KP5, UL, L, DL, D, DR */
+/* look-around keys by direction: R, UR, up, UL, L, DL, D, DR, then forward;
+ * the numeric keypad unless the game has its own (GameInfo.look_keys) */
+static const int keypad_look[9] = {0x4D, 0x49, 0x4C, 0x47, 0x4B, 0x4F, 0x50, 0x51, 0x48};
 
 static void poll_gamepad(App *a, double now_ms) {
     a->pad_ok = 0;
@@ -990,7 +992,7 @@ static void poll_gamepad(App *a, double now_ms) {
         if (mag > 0.6f) {
             float ang = SDL_atan2f(-ry, rx) * 180.0f / SDL_PI_F; /* 0 = right, 90 = up */
             if (ang < 0) ang += 360;
-            a->rs_view = view_keys[(int)((ang + 22.5f) / 45.0f) & 7];
+            a->rs_view = 1 + ((int)((ang + 22.5f) / 45.0f) & 7);   /* direction 1-8 */
         }
     }
 }
@@ -1000,7 +1002,9 @@ static void poll_gamepad(App *a, double now_ms) {
 static void update_view(App *a) {
     int used = (a->pad && a->cfg.rstick_views) || (a->stick && a->cfg.stk_hat_views);
     if (!used || !machine_in_3d(a->m)) return;
-    int dir = a->hat_view ? a->hat_view : (a->rs_view ? a->rs_view : 0x48); /* KP8 forward */
+    const int *keys = GAME.look_keys ? GAME.look_keys : keypad_look;
+    int d = a->hat_view ? a->hat_view : a->rs_view;          /* direction 1-8, 0 = forward */
+    int dir = keys[d ? d - 1 : 8];
     if (dir != a->view_dir) {
         if (a->view_dir) tap(a, 0, dir);
         a->view_dir = dir;
@@ -1224,12 +1228,13 @@ static void poll_stick(App *a, double now_ms) {
     }
     if (a->cfg.stk_ax_rud >= 0) update_rudder(a, stk_axis(a, a->cfg.stk_ax_rud), now_ms, menu);
     if (a->cfg.stk_hat_views && !menu && SDL_GetNumJoystickHats(a->stick) > 0) {
-        static const int hat_keys[16] = {
-            0,    /* centred */      0x4C, /* up: KP5 */  0x4D, /* right */ 0x49, /* up-right */
-            0x50, /* down: KP2 */    0,                   0x51, /* down-right */ 0,
-            0x4B, /* left */         0x47, /* up-left */  0,    0,
-            0x4F, /* down-left */    0, 0, 0};
-        a->hat_view = hat_keys[SDL_GetJoystickHat(a->stick, 0) & 15];
+        /* hat bits (up 1, right 2, down 4, left 8) -> direction 1-8 as the right stick */
+        static const int hat_dir[16] = {
+            0, /* centred */ 3, /* up */ 1, /* right */ 2, /* up-right */
+            7, /* down */    0,          8, /* down-right */ 0,
+            5, /* left */    4, /* up-left */ 0, 0,
+            6, /* down-left */ 0, 0, 0};
+        a->hat_view = hat_dir[SDL_GetJoystickHat(a->stick, 0) & 15];
     }
 }
 
