@@ -439,7 +439,7 @@ typedef struct {
     Action pad_act[32], lt_act, rt_act;
     int joy_buttons;
     uint8_t pad_route[32]; /* where a held pad button went: 0 none, 1 mouse, 2 its action */
-    int view_dir;          /* current view key (right stick or hat) */
+    int view_dir;          /* direction of the right stick or hat + 1 (1 = centre, 0 = not yet seen) */
     int rs_view, hat_view; /* view asked for by the right stick / the hat, 0 = none */
     SDL_Joystick *stick;   /* flight stick (a joystick that is not a gamepad) */
     SDL_JoystickID stick_id;
@@ -998,16 +998,19 @@ static void poll_gamepad(App *a, double now_ms) {
 }
 
 /* The look-around view: the hat of a flight stick, else the right stick of
- * a gamepad, else forward. A view key is only sent when the view changes. */
+ * a gamepad, else forward. A view key is only sent when the direction changes. */
 static void update_view(App *a) {
     int used = (a->pad && a->cfg.rstick_views) || (a->stick && a->cfg.stk_hat_views);
     if (!used || !machine_in_3d(a->m)) return;
     const int *keys = GAME.look_keys ? GAME.look_keys : keypad_look;
     int d = a->hat_view ? a->hat_view : a->rs_view;          /* direction 1-8, 0 = forward */
     int dir = keys[d ? d - 1 : 8];
-    if (dir != a->view_dir) {
+    /* on every move to another direction, even when it gives the same key
+     * (forward on up and on centre), so that pushing the stick up brings
+     * back the forward view after a view chosen on the keyboard */
+    if (d + 1 != a->view_dir) {
         if (a->view_dir) tap(a, 0, dir);
-        a->view_dir = dir;
+        a->view_dir = d + 1;
     }
 }
 
