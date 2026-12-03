@@ -772,6 +772,18 @@ uint64_t machine_frames(Machine *m) { return m->cpu.watch_hits; }
 
 static void pace_hold(Machine *m, CPU *c);
 
+/* an indirect call (FF /2 near, FF /3 far) that ends just before a */
+static int call_ind(const uint8_t *mem, uint32_t a, int reg) {
+    for (int len = 2; len <= 4; len++) {
+        uint8_t op = mem[a - len], mr = mem[a - len + 1];
+        if (op != 0xFF || (mr >> 3 & 7) != reg) continue;
+        int mod = mr >> 6, rm = mr & 7;
+        int n = mod == 1 ? 3 : mod == 2 ? 4 : mod == 0 && rm == 6 ? 4 : 2;
+        if (n == len && !(reg == 3 && mod == 3)) return 1;
+    }
+    return 0;
+}
+
 static void on_present(void *host, CPU *c) {
     Machine *m = host;
     if (m->hires && GAME.view->present) GAME.view->present(m->hires, m, c);
@@ -785,8 +797,14 @@ static void on_present(void *host, CPU *c) {
     uint32_t sp = ((uint32_t)c->s[SS] << 4) + c->r[SP];
     uint16_t ip = m->mem[sp] | m->mem[sp + 1] << 8, cs = m->mem[sp + 2] | m->mem[sp + 3] << 8;
     uint32_t near = ((uint32_t)c->s[CS] << 4) + ip, far = ((uint32_t)cs << 4) + ip;
-    if (near >= 3 && m->mem[near - 3] == 0xE8) c->ret_lin = near;
-    else if (far >= 5 && far < 0xA0000 && m->mem[far - 5] == 0x9A) c->ret_lin = far;
+    /* a direct call must lead here; an indirect one (call [mem]) is taken as is */
+    int far_ok = far >= 5 && far < 0xA0000 && m->mem[far - 5] == 0x9A &&
+        (m->mem[far - 4] | m->mem[far - 3] << 8) == c->ip && (m->mem[far - 2] | m->mem[far - 1] << 8) == c->s[CS];
+    int near_ok = near >= 3 && m->mem[near - 3] == 0xE8 && (uint16_t)(ip + (m->mem[near - 2] | m->mem[near - 1] << 8)) == c->ip;
+    if (far_ok) c->ret_lin = far;
+    else if (near_ok) c->ret_lin = near;
+    else if (far >= 4 && far < 0xA0000 && call_ind(m->mem, far, 3)) c->ret_lin = far;   /* call far [mem] */
+    else if (near >= 4 && call_ind(m->mem, near, 2)) c->ret_lin = near;               /* call near [mem] */
     else { if (pace) pace_hold(m, c); return; } /* unknown caller: hold here */
     c->ret_sp = 0xFFFF;
 }

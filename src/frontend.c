@@ -1392,6 +1392,17 @@ int main(int argc, char **argv) {
         if (!a->ren) { SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, APP_NAME, SDL_GetError(), NULL); return 1; }
         SDL_SetRenderVSync(a->ren, 1);
     }
+    if (GAME.icon && GAME.icon_size && GAME.icon_size[0]) {
+        /* the largest image, with the smaller ones as alternatives (SDL picks per size) */
+        SDL_Surface *ic = SDL_CreateSurfaceFrom(GAME.icon_size[0], GAME.icon_size[0], SDL_PIXELFORMAT_ARGB8888,
+            (void *)GAME.icon[0], GAME.icon_size[0] * 4);
+        for (int i = 1; ic && GAME.icon_size[i]; i++) {
+            SDL_Surface *alt = SDL_CreateSurfaceFrom(GAME.icon_size[i], GAME.icon_size[i], SDL_PIXELFORMAT_ARGB8888,
+                (void *)GAME.icon[i], GAME.icon_size[i] * 4);
+            if (alt) { SDL_AddSurfaceAlternateImage(ic, alt); SDL_DestroySurface(alt); }
+        }
+        if (ic) { SDL_SetWindowIcon(a->win, ic); SDL_DestroySurface(ic); }
+    }
     if (a->cfg.fullscreen) SDL_SetWindowFullscreen(a->win, true);
 
     for (int i = 0; pad_names[i]; i++) a->pad_act[i] = parse_action(a->cfg.pad[i]);

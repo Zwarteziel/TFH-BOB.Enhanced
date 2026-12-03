@@ -38,6 +38,10 @@ typedef struct GameView {
 typedef struct GameInfo {
     const char *name;         /* "Their Finest Hour Enhanced": window title, messages */
     const char *short_name;   /* "tfh": tfh-enhanced.ini, tfh-rec-0001.avi, tfh0001.bmp */
+    /* window icon: RGBA pixels (0xAARRGGBB), largest first, sizes in icon_size
+     * (0 ends the list); NULL = none (Windows also takes the .exe's icon) */
+    const uint32_t *const *icon;
+    const int *icon_size;
     const char *exe[4];       /* the game's program, tried in this order; NULL ends */
     const char *files_hint;   /* what the game folder holds, for the "not found" message */
     const char *original;     /* "Their Finest Hour (1989)", for the ini file */
