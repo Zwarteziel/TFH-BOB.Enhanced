@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "game.h"
+#include "icon.inc"
 #include "bob.h"
 #include "machine.h"
 
@@ -205,6 +206,8 @@ extern const GameView bob_view;
 const GameInfo GAME = {
     .name = "BOB Enhanced",
     .short_name = "bob",
+    .icon = icon_px,
+    .icon_size = icon_px_size,
     .exe = {"BOB.EXE", NULL},
     .files_hint = " and the FLTS, PI and SCREENS folders",
     .original = "Their Finest Hour (1989)",
