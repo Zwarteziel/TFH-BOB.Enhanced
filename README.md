@@ -1,55 +1,88 @@
 # BOB Enhanced
 
-Runs **Their Finest Hour: The Battle of Britain** (Lucasfilm Games, 1989; `BOB.EXE`, hence the name) on modern Windows with your original game files: no DOSBox needed, sharp or CRT-style scaling, gamepad and flight stick support, and AdLib music.
+Version 0.1.22
 
-Early test version (0.1.x). It uses the shared core of [Lucasfilm WW2 Air Combat](https://github.com/Zwarteziel/Lucasfilm-WW2AirCombat.Core), which also runs Battlehawks 1942 and Secret Weapons of the Luftwaffe.
+In 1989 Lucasfilm Games released **Their Finest Hour: The Battle of Britain**,
+Lawrence Holland's sequel to Battlehawks 1942. You fly for the RAF or the
+Luftwaffe in the summer of 1940, in fighters such as the Spitfire, Hurricane
+and Bf 109, or in the bombers of the time, from single missions to a full
+campaign. The game is started with `BOB.EXE`, which gives this project its
+name.
 
-## Use
+BOB Enhanced lets you play the MS-DOS version of **Their Finest Hour** on a
+modern Windows installation without the need to install DOSBox. You need your
+own copy of the original game files. The original `BOB.EXE` runs unchanged
+inside a small PC emulation layer, shared with Battlehawks 1942 Enhanced and
+made for these games: [Lucasfilm WW2 Air Combat](https://github.com/Zwarteziel/Lucasfilm-WW2AirCombat.Core).
+SDL3 handles the window, scaling, sound and controllers.
 
-1. Put `BOB-Enhanced.exe` in the folder with the game: `BOB.EXE` and the `FLTS`, `PI` and `SCREENS` folders (installed with `INSTALL.BAT`, or copied from the original disks).
-2. Start `BOB-Enhanced.exe`. The first start writes `bob-enhanced.ini` with all settings and an explanation for each. Until version 0.1.14 the program was called Their Finest Hour Enhanced (`TFH-Enhanced.exe`). Its settings file `tfh-enhanced.ini` can be renamed to `bob-enhanced.ini` to keep the settings.
+## What's enhanced
 
-Works with version 1.0 (October 1989), the 1.1 update (July 1990) and the version in the Air Combat Classics bundle (1993). The program answers the game's joystick question and calibration for you.
+_Graphics_
+- **Sky bands** The single-coloured sky gets bands of colour as in SWOTL, light at the horizon and deeper higher up. They follow the game's own horizon in every view and every roll. Three looks, or the original sky.
+- **High-resolution 3D view** An experimental mode draws the horizon, sea, land, fields and buildings at up to four times the resolution, with sharp edges. Aircraft and the cockpit stay as the game draws them. Off by default.
+- **CRT shader** By default the picture looks like a VGA monitor of the time, with the CRT shaders and colour emulation of DOSBox Staging 0.83. An EGA monitor can be chosen too.
+- **Display** Window or full screen, with the original 4:3 aspect ratio, and *sharp*, *nearest* or *linear* scaling.
 
-## Sky
+_Sound_
+- **AdLib music and sound effects** The game's AdLib sound is emulated with Nuked-OPL3.
 
-Their Finest Hour paints its whole sky in one colour. Bands of colour as in SWOTL are added in the flight view: light at the horizon, deeper blue higher up, turning with the horizon when you bank or roll. The horizon is the game's own, from its camera and projection for the frame on the screen, so the bands are exact in every view, in a roll and when the horizon is out of the picture. Only the picture is changed, not the game. Three looks: `sky_bands=3` (default) has subtle steps that end in the game's own sky colour, so the sky keeps its familiar blue with a light glow towards the horizon; `sky_bands=2` uses the ten shades SWOTL itself uses, from near white at the horizon to light cyan; `sky_bands=1` runs from light to deep blue in steps of 7 pixels. The subtle looks have SWOTL's band widths: narrow near the horizon, wider higher up. VGA only; `sky_bands=0` in the ini file gives the original sky.
+_Gameplay_
+- **Steady frame rate** The flight view runs at a steady 30 frames per second, so the game no longer slows down when many planes and bullets are on screen.
+- **Correct speed** The game measures the speed of the PC at start and adjusts everything to it. That measurement is set to the frame rate, so turning, flying and the rate of fire are right at any frame rate.
+- **All versions** Works with version 1.0 (1989), the 1.1 update (1990) and the version in the LucasArts Air Combat Classics bundle (1993).
 
-## High resolution (experimental)
+_Controls_
+- **Gamepad and flight sticks** Play with a modern controller or a traditional joystick, also through a USB gameport adapter. The game's joystick question and calibration are answered for you.
+- **Keyboard flying** The arrow keys drive a smooth virtual joystick while you fly. `keyboard_flight=classic` gives the game's own keyboard control.
+- **Look around** The right stick or the hat of a flight stick switches between the cockpit views.
+- **Menus** The stick moves the mouse pointer in the menus.
 
-`hires=4` in the ini file (or Ctrl+F4 in flight) draws the 3D view at four times the resolution (`hires=2` and `3` also work): the horizon, the sky bands, sea, land, fields and other polygons get sharp edges, at their exact position instead of rounded to the game's pixels. The colours and dither patterns stay the game's own. Aircraft, bullets, lines and the cockpit are drawn as the game draws them, only enlarged. While the game draws a frame, the program notes what it draws where: the horizon follows from the camera, and each polygon's corners from the game's own projection, done again with fractions. VGA only; works with all three versions. Ctrl+F3 tints the redrawn parts (green: sky and ground, red: polygons) and shows anything the game draws with its line routine in cyan, for testing. Off by default (`hires=0`).
+All these changes can be turned on or off in the ini file or with hotkeys.
 
-## Speed
+## Installation
 
-These games run per frame: on a faster computer the whole game runs faster, not only more smoothly. The emulated CPU therefore starts at the speed of a fast 286 AT (`mips=3` in the ini file, about DOSBox's default of 3000 cycles). The title bar shows the current CPU speed.
+1. Copy `BOB-Enhanced.exe` into the folder that holds `BOB.EXE` and the `FLTS`,
+   `PI` and `SCREENS` folders.
+2. Start `BOB-Enhanced.exe`.
 
-Their Finest Hour corrects for the speed of the PC itself: at start it times a piece of its own code and from that estimates how many frames per second the PC will draw; everything then moves by its speed divided by that estimate per frame. On a real PC that keeps the game in real time. Here the estimate came from the emulated CPU speed at start-up (with `mips=10` it guessed about 83 frames per second), while the flight view runs at a different rate, so the game ran up to three times too slowly, which was noticeable as slow turning and shooting. The game also derives values such as the guns' rate of fire from this estimate when a mission starts. The program therefore has both of the game's speed measurements store the frame rate it actually holds (in memory; the game files are not changed), and keeps the estimate at that value in flight.
+On first start the program writes `bob-enhanced.ini` next to the exe. All
+settings are in that file, each with a short explanation.
 
-The flight view is held at a steady 30 frames per second (`frame_rate=30` in the ini file): in a light scene the emulated CPU waits after each frame is on the screen, in a busy one (many planes, bullets and explosions) it runs up to three times faster, so the game neither slows down nor stutters when the screen gets busy. Because the game's own estimate is set to match, a higher frame rate makes the flight smoother, not faster. Ctrl+F11 and Ctrl+F12 lower or raise the frame rate and save it. `frame_rate=0` gives the original behaviour, where the frame rate follows `mips` and the game uses its own estimate.
+## Keys added by BOB Enhanced
 
+All keys of the original work (see the manual).
 
-Graphics: `graphics=vga` (320x200; mostly the EGA artwork, with a few extra colours for sky, ground and cockpit) or `ega` (640x200, 16 colours). The CRT shader emulates a VGA monitor by default (`monitor=auto`; Ctrl+F1 switches between a VGA and an EGA monitor).
-
-A gamepad or flight stick moves the mouse pointer in the menus (A and B click) and is the joystick in flight.
-
-## Keys
-
-| Key | |
+| Key | Action |
 |---|---|
-| Alt+Enter, F11 | Full screen |
+| Alt+Enter or F11 | Full screen on/off |
+| F12 | Screenshot |
 | Ctrl+F1 | EGA / VGA monitor (saved) |
 | Ctrl+F4 | High-resolution 3D view on/off (experimental, saved) |
 | Ctrl+F6 | CRT shader on/off (saved) |
-| Ctrl+F7 / Ctrl+F8 | Stick response curve (saved) |
-| Ctrl+F9 | Speed, frame rate and CPU speed in the picture |
-| Ctrl+F10 | Release the mouse |
-| Ctrl+F11 / Ctrl+F12 | Frame rate in flight lower / higher, or the CPU speed with `frame_rate=0` (saved) |
-| F12 | Screenshot |
+| Ctrl+F7 / Ctrl+F8 | Make the stick response less / more curved (saved) |
+| Ctrl+F9 | Show speed, frame rate and CPU speed in the picture |
+| Ctrl+F10 | Release or capture the mouse |
+| Ctrl+F11 / Ctrl+F12 | Lower / raise the frame rate in flight (saved) |
 
-## Building
+## Building from source
 
-`./build.sh` cross-compiles the Windows program with mingw-w64 and a static SDL3 (`SDL=/path/to/sdl3`). The core is in `core/` (git subtree); see its README for how to bring in core changes.
+The Windows build is cross-compiled on Linux with mingw-w64 and a static SDL3
+3.2 (see `build.sh`). The emulation layer is in `core/` (a git subtree of
+[Lucasfilm WW2 Air Combat](https://github.com/Zwarteziel/Lucasfilm-WW2AirCombat.Core)).
+`core/tools/headless.c` runs the game without a window from a script with key
+presses, mouse clicks and screenshots, for tests.
 
-## Licence
+## Licences
 
-GPL-3.0-or-later, (c) Zwarteziel. See `core/README.md` for third-party parts. Their Finest Hour is (c) Lucasfilm Games and is not included.
+- BOB Enhanced source code, including the shared emulation layer:
+  GPL-3.0-or-later, (c) 2026 Zwarteziel. See `LICENSE`.
+- Nuked-OPL3 (`core/third_party/opl3.c`, `opl3.h`): LGPL-2.1-or-later,
+  (c) Nuke.YKT.
+- CRT shaders and image adjustments (`core/third_party/dosbox-staging-shaders`):
+  MIT, (c) The DOSBox Staging Team, Hyllian, Tyrells and others.
+- SDL3 (linked statically in the Windows build): zlib licence.
+- 8x8 BIOS font: derived from font8x8 by Daniel Hepper (public domain).
+- Icon: original artwork made for this project, GPL-3.0-or-later.
+- Their Finest Hour: The Battle of Britain is (c) Lucasfilm Games / LucasArts.
+  No game files are included.
