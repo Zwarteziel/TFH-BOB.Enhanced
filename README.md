@@ -1,8 +1,10 @@
-# BOB Enhanced
+<img width="2560" height="1440" alt="BOB-Enhanced 2026-12-03 20-33-58-38" src="https://github.com/user-attachments/assets/acca56c2-c97a-4a58-a55c-6cb543702bbd" />
+
+# Their Finest Hour: The Battle of Britain Enhanced
 
 Version 0.1.22
 
-In 1989 Lucasfilm Games released **Their Finest Hour: The Battle of Britain**,
+In 1989 Lucasfilm <img width="2560" height="1440" alt="BOB-Enhanced 2026-12-03 20-31-59-66" src="https://github.com/user-attachments/assets/a089186c-d1f0-40d7-8f39-1d4841de0544" /> released **Their Finest Hour: The Battle of Britain**,
 Lawrence Holland's sequel to Battlehawks 1942. You fly for the RAF or the
 Luftwaffe in the summer of 1940, in fighters such as the Spitfire, Hurricane
 and Bf 109, or in the bombers of the time, from single missions to a full
@@ -86,3 +88,7 @@ presses, mouse clicks and screenshots, for tests.
 - Icon: original artwork made for this project, GPL-3.0-or-later.
 - Their Finest Hour: The Battle of Britain is (c) Lucasfilm Games / LucasArts.
   No game files are included.
+
+##
+
+<img width="2560" height="1440" alt="BOB-Enhanced 2026-12-03 20-34-36-08" src="https://github.com/user-attachments/assets/40bd2613-c866-4fd4-b184-cc8f34da4a4e" />
