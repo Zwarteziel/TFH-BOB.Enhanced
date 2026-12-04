@@ -90,5 +90,5 @@ presses, mouse clicks and screenshots, for tests.
   No game files are included.
 
 ##
+<img width="2560" height="1440" alt="BOB-Enhanced 2026-12-03 20-31-59-66" src="https://github.com/user-attachments/assets/2a41087b-87fd-4dbb-863a-46ed73ce0206" />
 
-<img width="2560" height="1440" alt="BOB-Enhanced 2026-12-03 20-34-36-08" src="https://github.com/user-attachments/assets/40bd2613-c866-4fd4-b184-cc8f34da4a4e" />
