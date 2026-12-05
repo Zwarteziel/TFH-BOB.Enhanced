@@ -8,10 +8,9 @@ In 1989 Lucasfilm Games released **Their Finest Hour: The Battle of Britain**,
 Lawrence Holland's sequel to Battlehawks 1942. You fly for the RAF or the
 Luftwaffe in the summer of 1940, in fighters such as the Spitfire, Hurricane
 and Bf 109, or in the bombers of the time, from single missions to a full
-campaign. The game is started with `BOB.EXE`, which gives this project its
-name.
+campaign.
 
-BOB Enhanced lets you play the MS-DOS version of **Their Finest Hour** on a
+TFH-BOB Enhanced lets you play the MS-DOS version of **Their Finest Hour** on a
 modern Windows installation without the need to install DOSBox. You need your
 own copy of the original game files. The original `BOB.EXE` runs unchanged
 inside a small PC emulation layer, shared with Battlehawks 1942 Enhanced and
@@ -90,4 +89,3 @@ presses, mouse clicks and screenshots, for tests.
   No game files are included.
 
 ##
-
