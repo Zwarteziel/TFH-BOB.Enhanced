@@ -36,7 +36,7 @@ static int ini_read(Config *c, const char *k, const char *v) {
 static void build_args(const Config *c, int joy, char *out, size_t n) {
     (void)joy; /* the game asks whether a joystick is used */
     int det = c->detail < 0 ? 0 : (c->detail > 2 ? 2 : c->detail);
-    snprintf(out, n, "%c %d %c", c->graphics == 1 ? 'E' : 'V', det, c->sound ? 'A' : 'I');
+    snprintf(out, n, "%c %d %c", c->graphics == 1 ? 'E' : 'V', det, c->sound == 1 || c->sound == 2 ? 'A' : 'I');
 }
 
 /* The 3D view is written to the screen once per frame by a routine that the
