@@ -6,6 +6,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
@@ -134,7 +135,8 @@ static void config_write(const char *path, const Config *c) {
                    "; Fit the frame rate to the monitor, so that every frame stays on the\n"
                    "; screen equally long and the view moves evenly: the nearest rate that\n"
                    "; divides the refresh rate (144 Hz: 28.8 fps, 60 or 120 Hz: 30, 165 Hz:\n"
-                   "; 27.5). on or off (off: exactly frame_rate)\n"
+                   "; 27.5). When no such rate lies within 12%% of frame_rate (30 on a 75 Hz\n"
+                   "; monitor), frame_rate is kept. on or off (off: exactly frame_rate)\n"
                    "frame_pacing=%s\n", GAME.default_fps, c->frame_rate, c->frame_pacing ? "on" : "off");
     if (GAME.ini_write) GAME.ini_write(f, c);
     fprintf(f,
@@ -491,6 +493,7 @@ typedef struct {
     double pace_rate;      /* frame rate given to the machine */
     double pace_wall, pace_emu, pace_avg;
     Uint64 refresh_check;
+    int refresh_told;      /* refresh rate for which "frame pacing off" was shown */
     char gl_error[512];
 } App;
 
@@ -566,11 +569,24 @@ static void update_title(App *a) {
  * the nearest rate that divides the monitor's refresh rate, so that every
  * game frame stays on the screen for the same number of refreshes. Only when
  * the main loop runs at the refresh rate (vsync), else frame_rate as is. */
+static void set_status(App *a, const char *msg);
 static void apply_rate(App *a) {
     a->pace_n = 0;
     if (a->cfg.frame_pacing && a->cfg.frame_rate > 0 && a->refresh >= 30 && a->pace_avg > 0.7 / a->refresh) {
+        /* the number of refreshes per frame that comes closest to frame_rate;
+         * more than 12% off (e.g. 30 fps on a 75 Hz monitor: 25 or 37.5) would
+         * change the speed of a game that runs per frame too much, so then
+         * frame_rate is kept as it is */
         int n = (int)(a->refresh / a->cfg.frame_rate + 0.5);
-        a->pace_n = n < 1 ? 1 : n;
+        if (n < 1) n = 1;
+        double off = fabs(a->refresh / n / a->cfg.frame_rate - 1.0);
+        if (off <= 0.12) a->pace_n = n;   /* 27 on 60 Hz (30) and 30 on 100 Hz (33.3) are 11% off */
+        if (!a->pace_n && a->refresh_told != (int)a->refresh) {
+            char msg[128];
+            snprintf(msg, sizeof msg, "Frame pacing off: no frame rate near %g fits %.0f Hz", a->cfg.frame_rate, a->refresh);
+            set_status(a, msg);
+            a->refresh_told = (int)a->refresh;
+        }
     }
     double r = a->pace_n ? a->refresh / a->pace_n : a->cfg.frame_rate;
     if (r != a->pace_rate) { a->pace_rate = r; machine_set_frame_rate(a->m, r); }
