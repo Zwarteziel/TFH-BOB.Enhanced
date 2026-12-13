@@ -18,21 +18,21 @@ The core grew out of the [Lucasfilm WW2 Air Combat core](https://github.com/Zwar
 ## What is in the core
 
 - `host/`: everything on the side of the modern PC.
-  - `frontend.c`: SDL3 frontend: window and full screen, scaling, gamepad and flight stick, keyboard as a virtual stick, ini file, diagnostic recording.
+  - `frontend.c`: SDL3 frontend: window and full screen, scaling, gamepad and flight stick, keyboard as a virtual stick, ini file, diagnostic recording. Sound: one audio device with a stream for the emulated PC and, where the game has one, a stream for the game's own sound source (`GameInfo.audio`), which SDL's audio thread fills itself, so a busy moment in the main thread cannot interrupt it. Frame pacing: with `frame_pacing=on` the frame rate is fitted to the monitor (the nearest rate that divides its refresh rate) and the emulation advances in whole monitor frames.
   - `crt_gl.c`: OpenGL presentation with the CRT shaders of DOSBox Staging 0.83, for a VGA monitor (double scan) and an EGA monitor (single scan, EGA colours).
   - `recorder.c`: diagnostic AVI recording.
   - `config.h`: the settings from the ini file.
 - `pc/`: the emulated PC.
   - `cpu.c`: 8086/80186/80286 real-mode interpreter.
   - `machine.c`: timing per instruction, PIC, PIT, keyboard with typematic repeat, CGA/EGA/VGA (planar and mode 13h), OPL2 (Nuked-OPL3), joystick port, mouse.
-  - `hle.c`: BIOS and DOS services implemented on the host; all time the program sees comes from one emulated clock.
+  - `hle.c`: BIOS and DOS services implemented on the host; all time the program sees comes from one emulated clock (its local time worked out once per emulated second).
 - `game.h`: the game profile (see below).
 - `core.sh`: the core's source files and include paths, for a game's `build.sh`.
 - `tools/headless.c`: test runner without a window (scripted input, screenshots, sound).
 - `tools/unexepack.py`, `tools/unlzexe.py`: unpack EXEPACK and LZEXE programs for analysis.
 - `tests/`: CPU tests against the SingleStepTests suite, and regression tests per game (`tests/regress`).
 
-Still to come, as the other games move to the core: a second processor (80386 real mode, from BloodNet) chosen per game, sound in an audio thread of its own with several streams, frame pacing to the monitor's refresh rate, and sound devices as modules in `sound/` (OPL3, MT-32, SC-55, MOD, Ogg).
+Still to come, as the other games move to the core: a second processor (80386 real mode, from BloodNet) chosen per game, and sound devices as modules in `sound/` (OPL3, MT-32, SC-55, MOD, Ogg).
 
 ## The game profile
 
