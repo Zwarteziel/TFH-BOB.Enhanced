@@ -14,7 +14,7 @@ TFH-BOB Enhanced lets you play the MS-DOS version of **Their Finest Hour** on a
 modern Windows installation without the need to install DOSBox. You need your
 own copy of the original game files. The original `BOB.EXE` runs unchanged
 inside a small PC emulation layer, shared with Battlehawks 1942 Enhanced and
-made for these games: [Lucasfilm WW2 Air Combat](https://github.com/Zwarteziel/Lucasfilm-WW2AirCombat.Core).
+made for these games: [ZWZ.DOS.Enhanced.Core](https://github.com/Zwarteziel/ZWZ.DOS.Enhanced.Core).
 SDL3 handles the window, scaling, sound and controllers.
 
 ## What's enhanced
@@ -70,7 +70,7 @@ All keys of the original work (see the manual).
 
 The Windows build is cross-compiled on Linux with mingw-w64 and a static SDL3
 3.2 (see `build.sh`). The emulation layer is in `core/` (a git subtree of
-[Lucasfilm WW2 Air Combat](https://github.com/Zwarteziel/Lucasfilm-WW2AirCombat.Core)).
+[ZWZ.DOS.Enhanced.Core](https://github.com/Zwarteziel/ZWZ.DOS.Enhanced.Core), the core shared by the Enhanced projects).
 `core/tools/headless.c` runs the game without a window from a script with key
 presses, mouse clicks and screenshots, for tests.
 
