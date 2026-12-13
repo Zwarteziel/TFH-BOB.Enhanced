@@ -72,6 +72,7 @@ static void config_defaults(Config *cfg) {
     cfg->monitor = -1;
     if (GAME.default_mips > 0) cfg->mips = GAME.default_mips;
     cfg->frame_rate = GAME.default_fps;
+    cfg->frame_pacing = 1;
     cfg->sky_bands = 1;
     if (GAME.defaults) GAME.defaults(cfg);
 }
@@ -129,7 +130,12 @@ static void config_write(const char *path, const Config *c) {
                    "; on screen; with a frame rate set, the CPU then runs up to 3x faster and\n"
                    "; the game keeps its speed. 0 = off (the speed follows the CPU, as in\n"
                    "; DOSBox). Default for this game: %g\n"
-                   "frame_rate=%g\n", GAME.default_fps, c->frame_rate);
+                   "frame_rate=%g\n"
+                   "; Fit the frame rate to the monitor, so that every frame stays on the\n"
+                   "; screen equally long and the view moves evenly: the nearest rate that\n"
+                   "; divides the refresh rate (144 Hz: 28.8 fps, 60 or 120 Hz: 30, 165 Hz:\n"
+                   "; 27.5). on or off (off: exactly frame_rate)\n"
+                   "frame_pacing=%s\n", GAME.default_fps, c->frame_rate, c->frame_pacing ? "on" : "off");
     if (GAME.ini_write) GAME.ini_write(f, c);
     fprintf(f,
         "; Joystick: auto (on when a gamepad or joystick is connected at start, or\n"
@@ -285,6 +291,7 @@ static void config_load(Config *cfg, const char *path) {
         for (char *p = k; *p; p++) *p = (char)tolower((unsigned char)*p);
         if (!strcmp(section, "game")) {
             if (!strcmp(k, "gamedir")) snprintf(cfg->gamedir, sizeof cfg->gamedir, "%s", v);
+            else if (!strcmp(k, "frame_pacing")) cfg->frame_pacing = !strcmp(v, "on") || !strcmp(v, "1");
             else if (!strcmp(k, "frame_rate")) { cfg->frame_rate = atof(v); if (cfg->frame_rate < 0) cfg->frame_rate = 0; if (cfg->frame_rate > 200) cfg->frame_rate = 200; }
             else if (!strcmp(k, "mips")) { cfg->mips = atof(v); if (cfg->mips < 0.5) cfg->mips = 0.5; if (cfg->mips > 400) cfg->mips = 400; }
             else if (GAME.ini_read && GAME.ini_read(cfg, k, v)) { /* game-specific */ }
@@ -434,7 +441,9 @@ typedef struct {
     SDL_Renderer *ren;
     SDL_Texture *tex, *sharp;
     int tex_w, tex_h, sharp_k;
-    SDL_AudioStream *audio;
+    SDL_AudioStream *audio;      /* the emulated PC's sound, filled by the main loop */
+    SDL_AudioStream *src_audio;  /* the game's own sound source (GameInfo.audio), filled by SDL's audio thread */
+    void *src;
     SDL_Gamepad *pad;
     Action pad_act[32], lt_act, rt_act;
     int joy_buttons;
@@ -477,8 +486,26 @@ typedef struct {
     int frames_presented;
     uint32_t *hframe;      /* high-resolution picture, up to 1280x800 */
     int hires_told;        /* "not supported" message shown */
+    double refresh;        /* monitor refresh rate (Hz), 0 unknown */
+    int pace_n;            /* monitor frames per game frame, 0 = no pacing */
+    double pace_rate;      /* frame rate given to the machine */
+    double pace_wall, pace_emu, pace_avg;
+    Uint64 refresh_check;
     char gl_error[512];
 } App;
+
+/* SDL's audio thread asks for more of the game's own sound: make exactly that much */
+static void SDLCALL src_feed(void *ud, SDL_AudioStream *st, int additional, int total) {
+    (void)total;
+    int16_t buf[1024 * 2];
+    int frames = (additional + 3) / 4;
+    while (frames > 0) {
+        int n = frames < 1024 ? frames : 1024;
+        GAME.audio->render(ud, buf, n);
+        SDL_PutAudioStreamData(st, buf, n * 4);
+        frames -= n;
+    }
+}
 
 static void send_key(App *a, int code, int down) {
     if (!code) return;
@@ -533,6 +560,26 @@ static void update_title(App *a) {
     n += snprintf(title + n, sizeof title - n, "  |  CPU %.3g MIPS", a->m ? a->m->ips : a->cfg.mips);
     if (a->status[0]) snprintf(title + n, sizeof title - n, "  |  %s", a->status);
     SDL_SetWindowTitle(a->win, title);
+}
+
+/* Frame pacing: the frame rate as used is frame_rate, or with frame_pacing
+ * the nearest rate that divides the monitor's refresh rate, so that every
+ * game frame stays on the screen for the same number of refreshes. Only when
+ * the main loop runs at the refresh rate (vsync), else frame_rate as is. */
+static void apply_rate(App *a) {
+    a->pace_n = 0;
+    if (a->cfg.frame_pacing && a->cfg.frame_rate > 0 && a->refresh >= 30 && a->pace_avg > 0.7 / a->refresh) {
+        int n = (int)(a->refresh / a->cfg.frame_rate + 0.5);
+        a->pace_n = n < 1 ? 1 : n;
+    }
+    double r = a->pace_n ? a->refresh / a->pace_n : a->cfg.frame_rate;
+    if (r != a->pace_rate) { a->pace_rate = r; machine_set_frame_rate(a->m, r); }
+}
+static void check_refresh(App *a) {
+    SDL_DisplayID d = SDL_GetDisplayForWindow(a->win);
+    const SDL_DisplayMode *dm = d ? SDL_GetCurrentDisplayMode(d) : NULL;
+    a->refresh = dm ? dm->refresh_rate : 0;
+    apply_rate(a);
 }
 
 static void set_status(App *a, const char *msg) {
@@ -1435,6 +1482,7 @@ int main(int argc, char **argv) {
     if (a->gl) crtgl_set_monitor(a->gl, a->cfg.monitor < 0 ? GAME.ega_monitor : a->cfg.monitor);
     a->m->ips = a->cfg.mips;
     machine_set_frame_rate(a->m, a->cfg.frame_rate);
+    a->pace_rate = a->cfg.frame_rate;
     a->m->post_fx = a->cfg.sky_bands;
     a->m->typ_rate_hz = a->cfg.key_rate;
     a->m->typ_delay_us = a->cfg.key_delay * 1000.0;
@@ -1446,13 +1494,29 @@ int main(int argc, char **argv) {
     update_title(a);
 
     if (a->cfg.sound) {
+        /* One device, one stream per source. SDL_OpenAudioDeviceStream is not
+         * used: a device opened that way takes no second stream. */
         SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, 44100};
-        a->audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
+        SDL_AudioDeviceID dev = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec);
+        a->audio = dev ? SDL_CreateAudioStream(&spec, &spec) : NULL;
+        if (a->audio && !SDL_BindAudioStream(dev, a->audio)) { SDL_DestroyAudioStream(a->audio); a->audio = NULL; }
+        if (!a->audio && dev) SDL_CloseAudioDevice(dev);
         if (a->audio) {
             machine_set_audio_rate(a->m, 44100);
             machine_set_speaker_mode(a->m, a->cfg.speaker);
             SDL_SetAudioStreamGain(a->audio, a->cfg.volume / 100.0f);
-            SDL_ResumeAudioStreamDevice(a->audio);
+            if (GAME.audio && GAME.audio->create && GAME.audio->render) {
+                a->src = GAME.audio->create(44100);
+                a->src_audio = a->src ? SDL_CreateAudioStream(&spec, &spec) : NULL;
+                if (a->src_audio) {
+                    SDL_SetAudioStreamGetCallback(a->src_audio, src_feed, a->src);
+                    SDL_SetAudioStreamGain(a->src_audio, a->cfg.volume / 100.0f);
+                    if (!SDL_BindAudioStream(dev, a->src_audio)) {
+                        SDL_Log("game sound stream: %s", SDL_GetError());
+                        SDL_DestroyAudioStream(a->src_audio); a->src_audio = NULL;
+                    }
+                }
+            }
         }
     }
 
@@ -1525,7 +1589,7 @@ int main(int argc, char **argv) {
                         a->cfg.frame_rate = SDL_round(a->cfg.frame_rate * (sc == SDL_SCANCODE_F12 ? 1.1 : 1 / 1.1));
                         if (a->cfg.frame_rate < 5) a->cfg.frame_rate = 5;
                         if (a->cfg.frame_rate > 200) a->cfg.frame_rate = 200;
-                        machine_set_frame_rate(a->m, a->cfg.frame_rate);
+                        a->pace_rate = -1; apply_rate(a);
                         char v[32]; snprintf(v, sizeof v, "%g", a->cfg.frame_rate);
                         ini_set(a->ini_path, "game", "frame_rate", v);
                         char msg[64]; snprintf(msg, sizeof msg, "Frame rate in flight: %g/s (saved)", a->cfg.frame_rate);
@@ -1673,12 +1737,35 @@ int main(int argc, char **argv) {
         double dt = (now - last) / freq;
         last = now;
         if (dt > 0.25) dt = 0.25; /* catch up after slow frames; skip only real stalls */
+        /* frame pacing: with vsync each loop is one monitor frame; advance the
+         * emulation by exactly that, so that a game frame comes every n
+         * monitor frames. The emulated clock is kept within 40 ms of the real
+         * one by now and then running one step less or more. */
+        a->pace_avg = a->pace_avg * 0.95 + dt * 0.05;
+        if (SDL_GetTicks() >= a->refresh_check) { a->refresh_check = SDL_GetTicks() + 1000; check_refresh(a); }
+        double edt = dt;
+        if (a->pace_n) {
+            double step = 1.0 / a->refresh;
+            if (dt > 3 * step) { a->pace_wall = a->pace_emu = 0; }   /* a stall: follow the clock */
+            else {
+                a->pace_wall += dt;
+                /* whole monitor frames since the last loop: one with vsync, more
+                 * when the computer missed a refresh (then the emulation must
+                 * keep up, or the sound runs dry and stutters) */
+                int k = (int)(dt / step + 0.5); if (k < 1) k = 1;
+                double ahead = a->pace_emu + k * step - a->pace_wall;
+                edt = ahead > 0.04 ? (k - 1) * step : ahead < -0.04 ? (k + 1) * step : k * step;
+                a->pace_emu += edt;
+                if (a->pace_wall > 60) { a->pace_wall -= 60; a->pace_emu -= 60; }
+            }
+        }
         poll_gamepad(a, now * 1000.0 / freq);
         poll_stick(a, now * 1000.0 / freq);
         update_view(a);
         update_stick(a, dt);
         Uint64 t0 = SDL_GetPerformanceCounter();
-        machine_run(a->m, dt * 1e6);
+        machine_run(a->m, edt * 1e6);
+        if (a->src_audio && GAME.audio->update) GAME.audio->update(a->src, a->m);
         double spent = (SDL_GetPerformanceCounter() - t0) / freq;
         /* adaptive speed: keep emulation below ~80% of the frame budget */
         if (dt > 0.001) {

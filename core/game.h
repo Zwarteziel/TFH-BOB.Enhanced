@@ -100,8 +100,23 @@ typedef struct GameInfo {
     void (*frame_shown)(struct Machine *m);
     int (*throttle)(struct Machine *m); /* player's throttle 0-255 as the game holds it, or -1 */
     const GameView *view;               /* NULL: no high-resolution 3D view */
+    /* a sound source of the game's own (music, effects) on a stream of its
+     * own, filled by SDL's audio thread as the sound card asks for more, so
+     * that a busy moment in the main thread cannot interrupt it; NULL = none */
+    const struct GameAudio *audio;
     const char *view_help;              /* ini comment lines for hires= (with "; ") */
 } GameInfo;
+
+/* A game's own sound source (GameInfo.audio). create runs once at start-up;
+ * update runs in the main thread after every machine_run (to pass on what
+ * the emulation decided, e.g. "the music is wanted"); render runs in the
+ * audio thread and writes interleaved stereo 16-bit samples. update and
+ * render run in different threads: share only atomics between them. */
+typedef struct GameAudio {
+    void *(*create)(int rate);
+    void (*update)(void *src, struct Machine *m);
+    void (*render)(void *src, int16_t *out, int frames);
+} GameAudio;
 
 extern const GameInfo GAME;
 
