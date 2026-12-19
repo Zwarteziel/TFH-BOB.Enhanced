@@ -32,6 +32,7 @@
 #include "machine.h"
 #include "game.h"
 #include "bob.h"
+#include "dots.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,8 +51,8 @@ enum { OWN_OTHER = 0, OWN_BG = 1, OWN_POLY = 2, OWN_LINE = 0xFFF0 };   /* owner:
 enum { ID_SKY = 0xFFFF, ID_GROUND = 0xFFFE, ID_NONE = 0xFFFD };
 
 typedef struct { float x, y; } V2;
-typedef struct { uint32_t first; uint16_t n; uint8_t col, par; } Poly;
-typedef struct { int32_t x, y; float fx, fy; uint32_t gen; } Slot;
+typedef struct { uint32_t first; uint16_t n; uint8_t col, par, gnd; } Poly;   /* gnd: lies on the ground */
+typedef struct { int32_t x, y; float fx, fy; uint32_t gen; int8_t gnd; } Slot;  /* gnd: 1 on the ground, 0 not */
 
 typedef struct {
     int ok; uint64_t serial;
@@ -65,6 +66,7 @@ typedef struct {
     uint16_t sky_word; int ground_col, ground_on;
     /* horizon: sky where s * (ay * Y + 120 az) > 0 (Y before the rotation) */
     int hz_ok; BobProj pj; int s;
+    int cam_ok; BobCam cam;             /* for the ground dots */
     Poly polys[MAX_POLYS]; int np;
     V2 verts[MAX_VERTS]; int nv;
 } Frame;
@@ -80,12 +82,13 @@ typedef struct {
      * on the screen */
     Frame *cur, *pend_fr, *shown;
     int hz_ok; BobProj pj;      /* noted at 590A for cur */
+    int cam_ok; BobCam cam;
     int s;                      /* sky side (+1/-1), from the game's picture */
     /* projection in floating point, by the rounded result */
     Slot hash[HASH_SIZE]; uint32_t gen;
-    int pend_ok; float pend_x, pend_y;
+    int pend_ok; float pend_x, pend_y; int8_t pend_g;
     /* polygon before clipping (DBE0), for the next fill */
-    uint16_t pre_list; int pre_ok; uint32_t pre_first; int pre_n;
+    uint16_t pre_list; int pre_ok; uint32_t pre_first; int pre_n, pre_gnd;
     int active;                 /* polygon being filled, -1 = none */
     /* write tracking over both buffers */
     uint32_t lo, len, stride, bsize, bufa, bufb;
@@ -94,6 +97,7 @@ typedef struct {
     /* compose */
     uint32_t low[320 * 200];
     uint16_t *hid; size_t hid_size;
+    uint8_t *gmask; size_t gmask_size;   /* ground under each hires pixel (ground dots) */
     uint64_t hid_serial; int hid_n;    /* frame and factor the map was drawn for */
     double hz[3];                      /* its horizon (ga, gb, gc) */
     uint64_t frames, hits, misses, polys;
@@ -166,6 +170,16 @@ static int find_at(BobVars *v, Machine *m, long a) {
     OPND(b, C + 0x1A6, v->v_ays, 0x33, 0x36);
     OPND(b, C + 0xAE, v->v_az, 0xF7, 0x26);
     OPND(b, C + 0xC4, v->v_azs, 0x33, 0x36);
+    OPND(b, C + 0x02, v->v_cam[0], 0x2B, 0x1E);
+    OPND(b, C + 0x1D, v->v_cam[1], 0x2B, 0x0E);
+    OPND(b, C + 0x3A, v->v_cam[2], 0x2B, 0x3E);
+    {   /* the matrix: depth from dx, dy, dz; x from dx, dy; y from dx, dy, dz */
+        static const uint16_t mo[8] = {0x5A, 0x84, 0xAE, 0xE0, 0x10A, 0x13C, 0x166, 0x190};
+        for (int k = 0; k < 8; k++) {
+            OPND(b, C + mo[k], v->v_mm[k], 0xF7, 0x26);
+            OPND(b, C + mo[k] + 0x16, v->v_ms[k], 0x33, 0x36);
+        }
+    }
     OPND(b, G + 0x7, v->v_gcol, 0xA1);
     OPND(b, G + 0xAB, v->v_R, 0x2B, 0x06);
     OPND(b, G + 0x111, v->v_gon, 0xF7, 0x06);
@@ -218,7 +232,7 @@ static void *hires_create(void) {
 static void hires_destroy(void *v) {
     Hires *h = v;
     if (!h) return;
-    free(h->cur); free(h->shown); free(h->pend_fr); free(h->pend); free(h->pold); free(h->ptag); free(h->own); free(h->hid);
+    free(h->cur); free(h->shown); free(h->pend_fr); free(h->pend); free(h->pold); free(h->ptag); free(h->own); free(h->hid); free(h->gmask);
     free(h);
 }
 
@@ -270,6 +284,17 @@ void bob_proj(const BobVars *v, const Machine *m, uint16_t ds, BobProj *p) {
     p->az = rd16(m, d + v->v_az) / 65536.0 * s16(rd16(m, d + v->v_azs));
 }
 
+void bob_camera(const BobVars *v, const Machine *m, uint16_t ds, BobCam *cam) {
+    uint32_t d = (uint32_t)ds << 4;
+    double e[8];
+    for (int k = 0; k < 8; k++) e[k] = rd16(m, d + v->v_mm[k]) / 65536.0 * s16(rd16(m, d + v->v_ms[k]));
+    for (int k = 0; k < 3; k++) cam->pos[k] = rd32(m, d + v->v_cam[k]);
+    /* x: e3 dx - e4 dy; y: -e5 dx - e6 dy + e7 dz; depth: e0 dx + e1 dy + e2 dz */
+    cam->M[0][0] = e[3];  cam->M[0][1] = -e[4]; cam->M[0][2] = 0;
+    cam->M[1][0] = -e[5]; cam->M[1][1] = -e[6]; cam->M[1][2] = e[7];
+    cam->M[2][0] = e[0];  cam->M[2][1] = e[1];  cam->M[2][2] = e[2];
+}
+
 int bob_line(const BobProj *p, int R, int sky, double l[3]) {
     /* a game point (x, y up) before the rotation: u = x - ox,
      * v = (y - oy + c9c) / k, Y = -u S + v C; the horizon is ay Y + 120 az = 0
@@ -299,23 +324,23 @@ void bob_horizon(const BobVars *v, const Machine *m, uint16_t ds, BobHorizon *hz
 
 static unsigned hkey(int32_t x, int32_t y) { return ((unsigned)x * 73856093u ^ (unsigned)y * 19349663u) & (HASH_SIZE - 1); }
 
-static int lookup(Hires *h, int32_t x, int32_t y, float *fx, float *fy) {
+static int lookup(Hires *h, int32_t x, int32_t y, float *fx, float *fy, int *gnd) {
     unsigned i = hkey(x, y);
     for (int k = 0; k < 8; k++, i = (i + 1) & (HASH_SIZE - 1)) {
         Slot *s = &h->hash[i];
         if (s->gen != h->gen) return 0;
-        if (s->x == x && s->y == y) { *fx = s->fx; *fy = s->fy; return 1; }
+        if (s->x == x && s->y == y) { *fx = s->fx; *fy = s->fy; *gnd = s->gnd; return 1; }
     }
     return 0;
 }
 
-static void store(Hires *h, int32_t x, int32_t y, float fx, float fy) {
+static void store(Hires *h, int32_t x, int32_t y, float fx, float fy, int gnd) {
     unsigned i = hkey(x, y);
     for (int k = 0; k < 8; k++, i = (i + 1) & (HASH_SIZE - 1)) {
         Slot *s = &h->hash[i];
-        if (s->gen != h->gen || (s->x == x && s->y == y)) { s->x = x; s->y = y; s->fx = fx; s->fy = fy; s->gen = h->gen; return; }
+        if (s->gen != h->gen || (s->x == x && s->y == y)) { s->x = x; s->y = y; s->fx = fx; s->fy = fy; s->gen = h->gen; s->gnd = (int8_t)gnd; return; }
     }
-    h->hash[hkey(x, y)] = (Slot){x, y, fx, fy, h->gen};
+    h->hash[hkey(x, y)] = (Slot){x, y, fx, fy, h->gen, (int8_t)gnd};
 }
 
 /* E72F entry: the camera point (32 bit each) on the stack */
@@ -334,6 +359,12 @@ static void on_proj(Hires *h, Machine *m, CPU *c) {
     h->pend_x = (float)(X * C - Y * S + ox);
     h->pend_y = (float)(k * (X * S + Y * C) - c9c + oy);
     h->pend_ok = 1;
+    /* the point's height in the world: on the ground or not (for the
+     * ground dots: they go on fields and the sea, not on buildings) */
+    BobCam cam;
+    bob_camera(&h->bv, m, h->ds, &cam);
+    double zw = cam.pos[2] + cam.M[0][2] * x + cam.M[1][2] * y + cam.M[2][2] * z;
+    h->pend_g = fabs(zw) < 12.0 + 0.002 * z;
 }
 
 /* after the projection: the game's rounded result */
@@ -343,22 +374,25 @@ static void on_proj_ret(Hires *h, Machine *m, CPU *c) {
     /* [5F70] and [5F74]: the operands of the first two stores in 43B0 */
     int32_t ix = rd32(m, d + rd16(m, h->bv.base + h->bv.o_p + 0x0E));
     int32_t iy = rd32(m, d + rd16(m, h->bv.base + h->bv.o_p + 0x42));
-    if (fabsf(h->pend_x - (float)ix) <= 1.5f && fabsf(h->pend_y - (float)iy) <= 1.5f) { store(h, ix, iy, h->pend_x, h->pend_y); h->hits++; }
+    if (fabsf(h->pend_x - (float)ix) <= 1.5f && fabsf(h->pend_y - (float)iy) <= 1.5f) { store(h, ix, iy, h->pend_x, h->pend_y, h->pend_g); h->hits++; }
     else h->misses++;
     h->pend_ok = 0;
 }
 
 /* ---------------------------------------------------------- polygons */
-static int add_verts(Hires *h, Machine *m, uint32_t list, int n, uint32_t *first) {
+static int add_verts(Hires *h, Machine *m, uint32_t list, int n, uint32_t *first, int *gnd) {
     Frame *f = h->cur;
     if (n < 3 || n > 64 || f->nv + n > MAX_VERTS) return 0;
     *first = (uint32_t)f->nv;
+    int on = 0, off = 0;
     for (int i = 0; i < n; i++) {
         int32_t x = rd32(m, list + 8 * i), y = rd32(m, list + 8 * i + 4);
-        float fx = (float)x, fy = (float)y;
-        lookup(h, x, y, &fx, &fy);
+        float fx = (float)x, fy = (float)y; int g;
+        if (lookup(h, x, y, &fx, &fy, &g)) { if (g) on++; else off++; }
         f->verts[f->nv++] = (V2){fx, fy};
     }
+    /* corners made by the clipping are not known: the others decide */
+    *gnd = on > 0 && off == 0;
     return 1;
 }
 
@@ -367,7 +401,7 @@ static void on_clip(Hires *h, Machine *m, CPU *c) {
     uint16_t list = rd16(m, sp + 4); int n = (int16_t)rd16(m, sp + 6);
     Frame *f = h->cur;
     int nv0 = f->nv;
-    h->pre_ok = add_verts(h, m, ((uint32_t)c->s[DS] << 4) + list, n, &h->pre_first);
+    h->pre_ok = add_verts(h, m, ((uint32_t)c->s[DS] << 4) + list, n, &h->pre_first, &h->pre_gnd);
     if (h->pre_ok) { h->pre_list = list; h->pre_n = n; f->nv = nv0 + n; }
 }
 
@@ -377,12 +411,12 @@ static void on_poly(Hires *h, Machine *m, CPU *c) {
     Frame *f = h->cur;
     h->active = -1;
     if ((fl & 15) == 15 || f->np >= MAX_POLYS) { h->pre_ok = 0; return; }
-    Poly p = {0, 0, (uint8_t)(col & 63), 0};
-    if (h->pre_ok && h->pre_list == list) { p.first = h->pre_first; p.n = (uint16_t)h->pre_n; }
+    Poly p = {0, 0, (uint8_t)(col & 63), 0, 0};
+    if (h->pre_ok && h->pre_list == list) { p.first = h->pre_first; p.n = (uint16_t)h->pre_n; p.gnd = (uint8_t)h->pre_gnd; }
     else {
-        uint32_t first;
-        if (!add_verts(h, m, ((uint32_t)c->s[DS] << 4) + list, fl >> 4, &first)) { h->pre_ok = 0; return; }
-        p.first = first; p.n = (uint16_t)(fl >> 4);
+        uint32_t first; int g;
+        if (!add_verts(h, m, ((uint32_t)c->s[DS] << 4) + list, fl >> 4, &first, &g)) { h->pre_ok = 0; return; }
+        p.first = first; p.n = (uint16_t)(fl >> 4); p.gnd = (uint8_t)g;
     }
     h->pre_ok = 0;
     f->polys[f->np] = p;
@@ -396,6 +430,8 @@ static void on_bg(Hires *h, Machine *m, CPU *c) {
     h->ds = c->s[DS];
     bob_proj(&h->bv, m, h->ds, &h->pj);
     h->hz_ok = 1;
+    bob_camera(&h->bv, m, h->ds, &h->cam);
+    h->cam_ok = 1;
 }
 
 static void hires_breakpoint(void *v, Machine *m, CPU *c) {
@@ -526,6 +562,7 @@ static void hires_present(void *v, Machine *m, CPU *c) {
             p->par = votes[1] > votes[0];
         }
         f->hz_ok = h->hz_ok;
+        f->cam_ok = h->cam_ok; f->cam = h->cam;
         if (h->hz_ok) {
             f->pj = h->pj;
             /* which side is sky: as the game drew it */
@@ -554,7 +591,7 @@ reset:
     f = h->cur;
     f->np = 0; f->nv = 0; f->ok = 0;
     for (int i = 0; i < 64; i++) { f->pat[i][0] = rd16(m, d + (uint16_t)(h->bv.v_pat + i * 4)); f->pat[i][1] = rd16(m, d + (uint16_t)(h->bv.v_pat + i * 4 + 2)); }
-    h->hz_ok = 0; h->active = -1; h->pre_ok = 0; h->line_active = 0;
+    h->hz_ok = 0; h->cam_ok = 0; h->active = -1; h->pre_ok = 0; h->line_active = 0;
     h->gen++;
     if (!h->gen) h->gen = 1;
 }
@@ -591,6 +628,31 @@ static void fill_poly(uint16_t *map, int W_, int H_, const V2 *v, int n, uint16_
             for (int x = xa; x <= xb; x++) map[(size_t)y * W_ + x] = id;
         }
     }
+}
+
+/* ground dots (pc/dots.h): points on the ground, projected as the game
+ * projects its own corners, drawn where the hires map has bare ground or a
+ * polygon lying on the ground */
+typedef struct { const Frame *f; int n; uint32_t *px; int stride, w, h; const uint8_t *mask; float dark; } DotCtx;
+static void dot_emit(void *v, double wx, double wy, double r, double alpha) {
+    DotCtx *d = v; const Frame *f = d->f; const BobCam *cm = &f->cam; const BobProj *p = &f->pj;
+    double dx = wx - cm->pos[0], dy = wy - cm->pos[1], dz = -cm->pos[2];
+    double cx = cm->M[0][0] * dx + cm->M[0][1] * dy + cm->M[0][2] * dz;
+    double cy = cm->M[1][0] * dx + cm->M[1][1] * dy + cm->M[1][2] * dz;
+    double cz = cm->M[2][0] * dx + cm->M[2][1] * dy + cm->M[2][2] * dz;
+    if (cz < 24) return;
+    double X = 120.0 * cx / cz, Y = 120.0 * cy / cz;
+    double gx = X * p->C - Y * p->S + p->ox, gy = p->k * (X * p->S + Y * p->C) - p->c9c + p->oy;
+    float hx = (float)((gx + 0.5) * d->n), hy = (float)((f->R - gy + 0.5) * d->n);
+    float rp = (float)(r * 120.0 / cz * d->n);
+    if (hx < -8 || hy < -8 || hx > d->w + 8 || hy > d->h + 8) return;
+    dots_disc(d->px, d->stride, d->w, d->h, d->mask, hx, hy, rp, (float)alpha, d->dark);
+}
+static void draw_dots(const Frame *f, int n, uint32_t *px, int stride, int w, int h, const uint8_t *mask) {
+    DotsCfg c;
+    dots_defaults(&c, 1.0 / 12);   /* the world is in inches */
+    DotCtx d = {f, n, px, stride, w, h, mask, c.dark};
+    dots_ground(&c, f->cam.pos[0], f->cam.pos[1], f->cam.pos[2], dot_emit, &d);
 }
 
 static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
@@ -653,6 +715,9 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
     h->hid_serial = f->serial; h->hid_n = n; h->hz[0] = ga; h->hz[1] = gb; h->hz[2] = gc;
     /* the picture */
     int bands = m->post_fx;
+    int dots = m->ground_dots && f->cam_ok && f->hz_ok;
+    if (dots && need > h->gmask_size) { free(h->gmask); h->gmask = malloc(need); h->gmask_size = h->gmask ? need : 0; if (!h->gmask) dots = 0; }
+    if (dots) memset(h->gmask, 0, need);
     for (int y = 0; y < HH; y++) {
         int row = y / n, sy = f->y0 + row;
         if (sy >= 200) break;
@@ -667,6 +732,7 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
             if (o == OWN_LINE) { if (m->hires_sources) dst[x] = 0xFF00FFFFu; continue; }
             if (o == OWN_BG && !f->hz_ok) continue;
             uint16_t id = r[x];
+            if (dots && (id == ID_GROUND || (id < f->np && f->polys[id].gnd))) h->gmask[(size_t)y * HW + x] = 1;
             uint8_t b = f->buf[pi >> 1];
             int nib = col & 1 ? b & 15 : b >> 4, use, skyn = pattern_nib(f->sky_word, col);
             uint32_t c;
@@ -694,6 +760,7 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
             dst[x] = c;
         }
     }
+    if (dots) draw_dots(f, n, out + (size_t)f->y0 * n * OW + f->x0 * n, OW, HW, (200 - f->y0) * n < HH ? (200 - f->y0) * n : HH, h->gmask);
     return 1;
 }
 

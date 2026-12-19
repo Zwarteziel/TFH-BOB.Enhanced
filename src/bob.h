@@ -14,6 +14,9 @@ typedef struct {
     uint16_t v_ay, v_ays, v_az, v_azs;
     uint16_t v_gcol, v_R, v_gon, v_sky, v_pat;
     uint16_t v_rows, v_words, v_mstride, v_vofs, v_mask, v_ctab, v_ctab2;
+    /* world -> camera (the routine at o_cam): camera position, the matrix's
+     * magnitudes and their sign words */
+    uint16_t v_cam[3], v_mm[8], v_ms[8];
 } BobVars;
 
 /* 1 = found, 0 = not (yet), -1 = this is not a version we know */
@@ -22,6 +25,12 @@ int bob_find(BobVars *v, Machine *m);
 /* the projection as the game holds it now (DS = the game's data segment) */
 typedef struct { double C, S, ox, oy, c9c, k, ay, az; } BobProj;
 void bob_proj(const BobVars *v, const Machine *m, uint16_t ds, BobProj *p);
+
+/* the camera in the world (world units are inches; x, y level, z up,
+ * the ground at z = 0): position, and the matrix from (dx, dy, dz) to the
+ * camera's (x right, y up, depth); the roll comes after the projection */
+typedef struct { double pos[3]; double M[3][3]; } BobCam;
+void bob_camera(const BobVars *v, const Machine *m, uint16_t ds, BobCam *cam);
 
 /* the horizon in the 3D buffer (col, row; row 0 at the top, R = [74C2]):
  * l[0] col + l[1] row + l[2] = distance in pixels, > 0 on the sky side
