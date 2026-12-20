@@ -782,7 +782,7 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
             dst[x] = c;
         }
     }
-    if (dots) draw_dots(f, n, m->dots_grid, out + (size_t)f->y0 * n * OW + f->x0 * n, OW, HW, (200 - f->y0) * n < HH ? (200 - f->y0) * n : HH, h->gmask);
+    if (dots) draw_dots(f, n, !m->dots_random, out + (size_t)f->y0 * n * OW + f->x0 * n, OW, HW, (200 - f->y0) * n < HH ? (200 - f->y0) * n : HH, h->gmask);
     return 1;
 }
 
