@@ -14,8 +14,11 @@
 #include "icon.inc"
 #include "bob.h"
 #include "machine.h"
+#include "host.h"
 
-static void defaults(Config *c) { c->graphics = 0; c->detail = 2; c->sky_bands = 3; }
+static int look_up = 1;         /* ini look_up: hat up and keypad 0 look up */
+
+static void defaults(Config *c) { c->graphics = 0; c->detail = 2; c->sky_bands = 3; look_up = 1; }
 
 static void ini_write(FILE *f, const Config *c) {
     fprintf(f,
@@ -23,13 +26,18 @@ static void ini_write(FILE *f, const Config *c) {
         "; extra colours for sky, ground and cockpit) or ega (640x200, 16 colours)\n"
         "graphics=%s\n"
         "; Ground detail 0-2 (2 = most)\n"
-        "detail=%d\n",
-        c->graphics == 1 ? "ega" : "vga", c->detail);
+        "detail=%d\n"
+        "; Look up (an addition: the game has no up view) with the hat or right stick\n"
+        "; pushed up and with keypad 0: as far up as the game's own down view (keypad\n"
+        "; 5) looks down. 1 = on (default), 0 = hat up looks down, as in the game\n"
+        "look_up=%d\n",
+        c->graphics == 1 ? "ega" : "vga", c->detail, look_up);
 }
 
 static int ini_read(Config *c, const char *k, const char *v) {
     if (!strcmp(k, "graphics")) { c->graphics = !strcasecmp(v, "ega") ? 1 : 0; return 1; }
     if (!strcmp(k, "detail")) { c->detail = atoi(v); return 1; }
+    if (!strcmp(k, "look_up")) { look_up = atoi(v) != 0; return 1; }
     return 0;
 }
 
@@ -180,6 +188,57 @@ static void sky_bands(Machine *m, uint32_t *px, int w, int h) {
     }
 }
 
+/* Look up. The game's views are a switch on the view number (1-5); the
+ * down view (5) asks for the direction 0x7000 (pitch; 0x4000 is ahead, so
+ * 67.5 degrees down) at heading 0 relative to the aircraft, and the game
+ * turns that into the camera, the horizon and everything else. The up view
+ * is the down view with 0x1000 there (67.5 degrees up): the game's own
+ * camera, so aircraft above are drawn as in any other view. The cockpit
+ * stays the one of the down view (its panel says DOWN). */
+static const uint16_t sig_down[] = {0xF7, 0xD8, 0xA3, W, W, 0xB8, 0x00, W, 0x50, 0x2B, 0xC0, 0x50, 0x0E, 0xE8, W, W, 0x83, 0xC4, 0x04};
+#define DOWN_IMM 7             /* the high byte of the direction in it */
+static uint32_t down_at;       /* linear address of that code, 0 = not found */
+static int up_view;            /* 1 = the down view looks up */
+
+static void apply_up(Machine *m) {
+    uint32_t a = down_at;
+    const size_t n = sizeof sig_down / 2;
+#define DOWN_OK(p) (match(m->mem + (p), sig_down, n) && (m->mem[(p) + DOWN_IMM] == 0x70 || m->mem[(p) + DOWN_IMM] == 0x10))
+    if (!a || !DOWN_OK(a)) {
+        down_at = a = 0;
+        for (uint32_t p = 0x500; p < 0xA0000 - n; p++)
+            if (m->mem[p] == 0xF7 && DOWN_OK(p)) { down_at = a = p; break; }
+        if (!a) return;
+    }
+    m->mem[a + DOWN_IMM] = up_view && look_up ? 0x10 : 0x70;
+#undef DOWN_OK
+}
+
+/* the hat or right stick: up gives the down view, looking up */
+static int look(Machine *m, int dir, int key) {
+    if (!look_up) return key;
+    up_view = dir == 3;
+    apply_up(m);
+    return up_view ? 0x4C : key;
+}
+
+/* keypad 0 (not used by the game) looks up; the other keypad keys choose
+ * the game's own views, so the down view looks down again */
+#define SDL_KP_1 89
+#define SDL_KP_9 97
+#define SDL_KP_0 98
+static int key(Machine *m, int sdl, int down, int repeat, int mods) {
+    (void)mods;
+    if (!look_up || !machine_in_3d(m)) return 0;
+    if (sdl == SDL_KP_0) {
+        if (down && !repeat) { up_view = 1; apply_up(m); }
+        if (!repeat) host_send_key(0x4C, down);
+        return 1;
+    }
+    if (sdl >= SDL_KP_1 && sdl <= SDL_KP_9 && down) { up_view = 0; apply_up(m); }
+    return 0;
+}
+
 /* The Air Combat Classics edition (1993) adds a last step to the joystick
  * calibration: centre the stick once more. Answered for the player too. */
 static void classics_calibration(Machine *m) {
@@ -194,6 +253,7 @@ static void classics_calibration(Machine *m) {
 static void scan(Machine *m) {
     classics_calibration(m);
     frame_estimate(m);
+    apply_up(m);
     int vga = m->vmode == 0x13;
     const uint16_t *sig = vga ? sig_vga : sig_ega;
     size_t n = vga ? sizeof sig_vga / 2 : sizeof sig_ega / 2;
@@ -237,6 +297,8 @@ const GameInfo GAME = {
     .scan = scan,
     .post_render = sky_bands,
     .frame_shown = frame_shown,
+    .look = look,
+    .key = key,
     .view = &bob_view,
     .view_help = "; Experimental high-resolution 3D view (VGA only; Ctrl+F4 switches it): sky,\n; ground and polygons (land, sea, fields, buildings) are drawn at 2, 3 or 4\n; times the resolution; aircraft and the cockpit stay as they are. 0 = off\n",
     .post_help = "; Bands of colour in the sky in the flight view (VGA only): 3 = subtle, ending\n; in the game's own sky colour (default), 2 = subtle, as SWOTL draws them,\n; 1 = light to deep blue, 0 = the game's single sky colour\n",
