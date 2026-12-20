@@ -169,7 +169,7 @@ int main(int argc, char **argv) {
             else if (!strcmp(e->cmd, "hsrc")) machine_set_hires_sources(m, atoi(e->arg));
             else if (!strcmp(e->cmd, "hhold")) m->hires_hold = atoi(e->arg);
             else if (!strcmp(e->cmd, "dots")) m->ground_dots = atoi(e->arg);
-            else if (!strcmp(e->cmd, "dotsgrid")) m->dots_grid = atoi(e->arg);
+            else if (!strcmp(e->cmd, "dotsrandom")) m->dots_random = atoi(e->arg);
             else if (!strcmp(e->cmd, "dotsnosea")) m->dots_no_sea = atoi(e->arg);
             else if (!strcmp(e->cmd, "fps")) {
                 /* sample the framebuffer every 2 ms for N ms and count changes */

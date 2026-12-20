@@ -19,7 +19,7 @@ typedef struct {
     double full;        /* points nearer than this get smaller, down to a quarter */
     double range;       /* no points further away than this */
     double alt_max;     /* no points when the camera is higher than this */
-    double jitter;      /* off the grid: part of half the spacing (0..1) */
+    double jitter;      /* off the grid: part of half the spacing (0..1); 0 = a neat grid */
     float dark;         /* a point darkens what is under it by this much (0..1) */
 } DotsCfg;
 

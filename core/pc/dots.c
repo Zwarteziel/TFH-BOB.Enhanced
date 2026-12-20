@@ -10,7 +10,7 @@ void dots_defaults(DotsCfg *c, double unit_ft) {
     c->full = 700 * u;
     c->range = 8000 * u;
     c->alt_max = 5000 * u;
-    c->jitter = 0.9;
+    c->jitter = 0.9;   /* the profile sets 0 for a neat grid (Machine.dots_random off) */
     c->dark = 0.55f;
 }
 
