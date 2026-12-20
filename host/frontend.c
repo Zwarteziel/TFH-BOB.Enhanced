@@ -78,6 +78,8 @@ static void config_defaults(Config *cfg) {
     cfg->frame_rate = GAME.default_fps;
     cfg->frame_pacing = 1;
     cfg->sky_bands = 1;
+    cfg->ground_dots_randomize = 1;
+    cfg->ground_dots_sea = 1;
     cfg->pointer_speed = 1.0f;
     if (GAME.defaults) GAME.defaults(cfg);
 }
@@ -249,7 +251,11 @@ static void config_write(const char *path, const Config *c) {
         c->aspect, c->integer_only, ms, c->show_fps);
     if (GAME.view) fprintf(f, "%shires=%d\n", GAME.view_help ? GAME.view_help : "", c->hires);
     if (GAME.post_render) fprintf(f, "%ssky_bands=%d\n", GAME.post_help ? GAME.post_help : "", c->sky_bands);
-    if (GAME.dots_help) fprintf(f, "%sground_dots=%d\n", GAME.dots_help, c->ground_dots);
+    if (GAME.dots_help) {
+        fprintf(f, "%sground_dots=%d\n", GAME.dots_help, c->ground_dots);
+        fprintf(f, "; Ground dots scattered at random around their grid (1, default) or in a neat\n; grid (0)\nground_dots_randomize=%d\n", c->ground_dots_randomize);
+        fprintf(f, "; Ground dots on the sea and other water too (1, default), or only on land (0)\nground_dots_sea=%d\n", c->ground_dots_sea);
+    }
     fprintf(f, "\n");
     if (GAME.pad_style == PAD_ACTION) {
         /* games played on the keyboard: buttons are keys, the triggers too */
@@ -403,6 +409,8 @@ static void config_load(Config *cfg, const char *path) {
             else if (!strcmp(k, "show_fps")) cfg->show_fps = atoi(v);
             else if (!strcmp(k, "sky_bands")) cfg->sky_bands = atoi(v);
             else if (!strcmp(k, "ground_dots")) cfg->ground_dots = atoi(v);
+            else if (!strcmp(k, "ground_dots_randomize")) cfg->ground_dots_randomize = atoi(v);
+            else if (!strcmp(k, "ground_dots_sea")) cfg->ground_dots_sea = atoi(v);
             else if (!strcmp(k, "shader")) cfg->shader = shader_from_str(v);
             else if (!strcmp(k, "monitor")) cfg->monitor = !SDL_strcasecmp(v, "ega") ? 1 : (!SDL_strcasecmp(v, "vga") ? 0 : -1);
             else if (!strcmp(k, "renderer")) cfg->renderer_sdl = !SDL_strcasecmp(v, "sdl");
@@ -1795,6 +1803,8 @@ int main(int argc, char **argv) {
     a->pace_rate = a->cfg.frame_rate;
     a->m->post_fx = a->cfg.sky_bands;
     a->m->ground_dots = a->cfg.ground_dots;
+    a->m->dots_grid = !a->cfg.ground_dots_randomize;
+    a->m->dots_no_sea = !a->cfg.ground_dots_sea;
     a->m->typ_rate_hz = a->cfg.key_rate;
     a->m->typ_delay_us = a->cfg.key_delay * 1000.0;
     a->frame = calloc(640 * 480, 4);
