@@ -1325,7 +1325,10 @@ static void update_view(App *a) {
      * (forward on up and on centre), so that pushing the stick up brings
      * back the forward view after a view chosen on the keyboard */
     if (d + 1 != a->view_dir) {
-        if (a->view_dir) tap(a, 0, dir);
+        if (a->view_dir) {
+            int k = GAME.look ? GAME.look(a->m, d, dir) : dir;
+            if (k) tap(a, 0, k);
+        }
         a->view_dir = d + 1;
     }
 }
