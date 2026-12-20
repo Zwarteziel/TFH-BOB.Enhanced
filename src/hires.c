@@ -630,6 +630,19 @@ static void fill_poly(uint16_t *map, int W_, int H_, const V2 *v, int n, uint16_
     }
 }
 
+/* water: a colour whose dither is clearly blue (the sea and rivers are
+ * polygons of colour 1 in the missions seen, but the colours are looked up
+ * rather than assumed) */
+static int is_water(const Frame *f, int col) {
+    int r = 0, g = 0, b = 0;
+    for (int q = 0; q < 2; q++)
+        for (int x = 0; x < 4; x++) {
+            uint32_t c = f->nib_rgba[pattern_nib(f->pat[col & 63][q], x)];
+            r += c & 0xFF; g += (c >> 8) & 0xFF; b += (c >> 16) & 0xFF;
+        }
+    return b > r + 8 * 40 && b > g + 8 * 30;
+}
+
 /* ground dots (pc/dots.h): points on the ground, projected as the game
  * projects its own corners, drawn where the hires map has bare ground or a
  * polygon lying on the ground */
@@ -648,9 +661,10 @@ static void dot_emit(void *v, double wx, double wy, double r, double alpha) {
     if (hx < -8 || hy < -8 || hx > d->w + 8 || hy > d->h + 8) return;
     dots_disc(d->px, d->stride, d->w, d->h, d->mask, hx, hy, rp, (float)alpha, d->dark);
 }
-static void draw_dots(const Frame *f, int n, uint32_t *px, int stride, int w, int h, const uint8_t *mask) {
+static void draw_dots(const Frame *f, int n, int grid, uint32_t *px, int stride, int w, int h, const uint8_t *mask) {
     DotsCfg c;
     dots_defaults(&c, 1.0 / 12);   /* the world is in inches */
+    if (grid) c.jitter = 0;
     DotCtx d = {f, n, px, stride, w, h, mask, c.dark};
     dots_ground(&c, f->cam.pos[0], f->cam.pos[1], f->cam.pos[2], dot_emit, &d);
 }
@@ -718,6 +732,14 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
     int dots = m->ground_dots && f->cam_ok && f->hz_ok;
     if (dots && need > h->gmask_size) { free(h->gmask); h->gmask = malloc(need); h->gmask_size = h->gmask ? need : 0; if (!h->gmask) dots = 0; }
     if (dots) memset(h->gmask, 0, need);
+    /* which surfaces get dots: the ground and polygons on it, without water
+     * if the ini says so */
+    uint8_t dotok[MAX_POLYS + 1];
+    int dot_ground = 0;
+    if (dots) {
+        for (int i = 0; i < f->np; i++) dotok[i] = f->polys[i].gnd && !(m->dots_no_sea && is_water(f, f->polys[i].col));
+        dot_ground = !(m->dots_no_sea && f->ground_on && is_water(f, f->ground_col));
+    }
     for (int y = 0; y < HH; y++) {
         int row = y / n, sy = f->y0 + row;
         if (sy >= 200) break;
@@ -732,7 +754,7 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
             if (o == OWN_LINE) { if (m->hires_sources) dst[x] = 0xFF00FFFFu; continue; }
             if (o == OWN_BG && !f->hz_ok) continue;
             uint16_t id = r[x];
-            if (dots && (id == ID_GROUND || (id < f->np && f->polys[id].gnd))) h->gmask[(size_t)y * HW + x] = 1;
+            if (dots && (id == ID_GROUND ? dot_ground : id < f->np && dotok[id])) h->gmask[(size_t)y * HW + x] = 1;
             uint8_t b = f->buf[pi >> 1];
             int nib = col & 1 ? b & 15 : b >> 4, use, skyn = pattern_nib(f->sky_word, col);
             uint32_t c;
@@ -760,7 +782,7 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
             dst[x] = c;
         }
     }
-    if (dots) draw_dots(f, n, out + (size_t)f->y0 * n * OW + f->x0 * n, OW, HW, (200 - f->y0) * n < HH ? (200 - f->y0) * n : HH, h->gmask);
+    if (dots) draw_dots(f, n, m->dots_grid, out + (size_t)f->y0 * n * OW + f->x0 * n, OW, HW, (200 - f->y0) * n < HH ? (200 - f->y0) * n : HH, h->gmask);
     return 1;
 }
 

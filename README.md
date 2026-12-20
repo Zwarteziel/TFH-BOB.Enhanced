@@ -2,7 +2,7 @@
 
 # Their Finest Hour: The Battle of Britain Enhanced
 
-Version 0.1.23
+Version 0.1.24
 
 In 1989 Lucasfilm Games released **Their Finest Hour: The Battle of Britain**,
 Lawrence Holland's sequel to Battlehawks 1942. You fly for the RAF or the
@@ -22,7 +22,7 @@ SDL3 handles the window, scaling, sound and controllers.
 _Graphics_
 - **Sky bands** The single-coloured sky gets bands of colour as in SWOTL, light at the horizon and deeper higher up. They follow the game's own horizon in every view and every roll. Three looks, or the original sky.
 - **High-resolution 3D view** An experimental mode draws the horizon, sea, land, fields and buildings at up to four times the resolution, with sharp edges. Aircraft and the cockpit stay as the game draws them. Off by default.
-- **Ground dots** An addition that is not in the original: small dark points fixed on the ground, which grow and rush past as you get lower, to judge your height when flying low. They lie only on the ground, fields and the sea, not on buildings or aircraft. Only with the high-resolution view; off by default (`ground_dots=1` in the ini file).
+- **Ground dots** An addition that is not in the original: small dark points fixed on the ground, which grow and rush past as you get lower, to judge your height when flying low. They lie only on the ground, fields and the sea, not on buildings or aircraft. Only with the high-resolution view; off by default (`ground_dots=1` in the ini file). `ground_dots_randomize=0` lays them out in a neat grid instead of scattered, `ground_dots_sea=0` keeps them off the sea and rivers.
 - **CRT shader** By default the picture looks like a VGA monitor of the time, with the CRT shaders and colour emulation of DOSBox Staging 0.83. An EGA monitor can be chosen too.
 - **Display** Window or full screen, with the original 4:3 aspect ratio, and *sharp*, *nearest* or *linear* scaling.
 
