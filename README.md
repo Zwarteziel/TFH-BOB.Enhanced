@@ -20,25 +20,25 @@ SDL3 handles the window, scaling, sound and controllers.
 ## What's enhanced
 
 _Graphics_
-- **Sky bands** The single-coloured sky gets bands of colour as in SWOTL, light at the horizon and deeper higher up. They follow the game's own horizon in every view and every roll. Three looks, or the original sky.
-- **High-resolution 3D view** An experimental mode draws the horizon, sea, land, fields and buildings at up to four times the resolution, with sharp edges. Aircraft and the cockpit stay as the game draws them. Off by default.
-- **Ground dots** An addition that is not in the original: small dark points fixed on the ground, which grow and rush past as you get lower, to judge your height when flying low. They lie only on the ground, fields and the sea, not on buildings or aircraft. Only with the high-resolution view; off by default (`ground_dots=1` in the ini file). They lie in a neat grid; `ground_dots_randomize=1` scatters them. `ground_dots_sea=0` keeps them off the sea and rivers.
-- **CRT shader** By default the picture looks like a VGA monitor of the time, with the CRT shaders and colour emulation of DOSBox Staging 0.83. An EGA monitor can be chosen too.
-- **Display** Window or full screen, with the original 4:3 aspect ratio, and *sharp*, *nearest* or *linear* scaling.
+- **Sky bands**: The single-coloured sky gets bands of colour as in SWOTL, light at the horizon and deeper higher up. They follow the game's own horizon in every view and every roll. Three looks, or the original sky.
+- **High-resolution 3D view**: An experimental mode draws the horizon, sea, land, fields and buildings at up to four times the resolution, with sharp edges. Aircraft and the cockpit stay as the game draws them. Off by default.
+- **Ground dots**: An addition that is not in the original. Small dark points lie fixed on the ground, which grow and rush past as you get lower, to judge your height when flying low. Only avaiable with the high-resolution view; off by default (set `ground_dots=1` in the .ini file to activate). 
+- **CRT shader**: By default the picture looks like a VGA monitor of the time, with the CRT shaders and colour emulation of DOSBox Staging 0.83. An EGA monitor can be chosen too.
+- **Display**: Window or full screen, with the original 4:3 aspect ratio, and *sharp*, *nearest* or *linear* scaling.
 
 _Sound_
 - **AdLib music and sound effects** The game's AdLib sound is emulated with Nuked-OPL3.
 
 _Gameplay_
-- **Steady frame rate** The flight view runs at a steady 30 frames per second, so the game no longer slows down when many planes and bullets are on screen.
-- **Correct speed** The game measures the speed of the PC at start and adjusts everything to it. That measurement is set to the frame rate, so turning, flying and the rate of fire are right at any frame rate.
-- **All versions** Works with version 1.0 (1989), the 1.1 update (1990) and the version in the LucasArts Air Combat Classics bundle (1993).
+- **Steady frame rate**: The flight view runs at a steady 30 frames per second, so the game no longer slows down when many planes and bullets are on screen.
+- **Correct speed**: The game measures the speed of the PC at start and adjusts everything to it. That measurement is set to the frame rate, so turning, flying and the rate of fire are right at any frame rate.
+- **All versions**: Works with version 1.0 (1989), the 1.1 update (1990) and the version in the LucasArts Air Combat Classics bundle (1993).
 
 _Controls_
-- **Gamepad and flight sticks** Play with a modern controller or a traditional joystick, also through a USB gameport adapter. The game's joystick question and calibration are answered for you.
-- **Keyboard flying** The arrow keys drive a smooth virtual joystick while you fly. `keyboard_flight=classic` gives the game's own keyboard control.
-- **Look around** The right stick or the hat of a flight stick switches between the cockpit views.
-- **Menus** The stick moves the mouse pointer in the menus.
+- **Gamepad and flight sticks**: Play with a modern controller or a traditional joystick, also through a USB gameport adapter. The game's joystick question and calibration are answered for you.
+- **Keyboard flying**: The arrow keys drive a smooth virtual joystick while you fly. `keyboard_flight=classic` gives the game's own keyboard control.
+- **Look around**: The right stick or the hat of a flight stick switches between the cockpit views.
+- **Menus**: The stick moves the mouse pointer in the menus.
 
 All these changes can be turned on or off in the ini file or with hotkeys.
 
