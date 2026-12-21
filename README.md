@@ -2,7 +2,7 @@
 
 # Their Finest Hour: The Battle of Britain Enhanced
 
-Version 0.1.29
+Version 0.1.30
 
 In 1989 Lucasfilm Games released **Their Finest Hour: The Battle of Britain**,
 Lawrence Holland's sequel to Battlehawks 1942. You fly for the RAF or the
@@ -62,6 +62,7 @@ All keys of the original work (see the manual).
 | F12 | Screenshot |
 | Ctrl+F1 | EGA / VGA monitor (saved) |
 | Keypad 0 | Look up (in flight; an addition, see above) |
+| Ctrl+D | Ground dots on/off (saved; they show in the high-resolution 3D view) |
 | Ctrl+F4 | High-resolution 3D view on/off (experimental, saved) |
 | Ctrl+F6 | CRT shader on/off (saved) |
 | Ctrl+F7 / Ctrl+F8 | Make the stick response less / more curved (saved) |
