@@ -1978,6 +1978,19 @@ int main(int argc, char **argv) {
                     }
                     break;
                 }
+                /* Ctrl+D: ground dots on/off (games that draw them) */
+                if (sc == SDL_SCANCODE_D && (e.key.mod & SDL_KMOD_CTRL) && GAME.dots_help) {
+                    if (down && !e.key.repeat) {
+                        a->cfg.ground_dots = !a->cfg.ground_dots;
+                        a->m->ground_dots = a->cfg.ground_dots;
+                        ini_set(a->ini_path, "display", "ground_dots", a->cfg.ground_dots ? "1" : "0");
+                        set_status(a, !a->cfg.ground_dots ? "Ground dots off (saved)" :
+                                      a->cfg.hires ? "Ground dots on (saved)" :
+                                      "Ground dots on (saved; they show in the high-resolution 3D view, Ctrl+F4)");
+                        send_key(a, 0x1D, 0);
+                    }
+                    break;
+                }
                 if (a->cfg.diag_keys && sc == SDL_SCANCODE_F2 && (e.key.mod & SDL_KMOD_CTRL)) {
                     if (down && !e.key.repeat) {
                         if (!a->cfg.hires) set_status(a, "The steady horizon strip needs the high-resolution 3D view (Ctrl+F4)");
