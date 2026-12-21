@@ -14,7 +14,6 @@
 #include "icon.inc"
 #include "bob.h"
 #include "machine.h"
-#include "host.h"
 
 static int look_up = 1;         /* ini look_up: hat up and keypad 0 look up */
 
@@ -87,6 +86,7 @@ static uint16_t est_off;
 
 static int match(const uint8_t *p, const uint16_t *sig, size_t n);
 static void label_up(Machine *m);
+static void leave_check(Machine *m);
 
 static void frame_estimate(Machine *m) {
     if (m->pace_fps <= 0) return;
@@ -156,6 +156,7 @@ static BobHorizon shown_hz;     /* the horizon of the frame on the screen */
 
 static void frame_shown(Machine *m) {
     static unsigned tries;
+    leave_check(m);
     label_up(m);
     shown_hz.ok = 0;
     if (!m->post_fx || m->vmode != 0x13 || !m->present_ds) return;
@@ -201,6 +202,12 @@ static const uint16_t sig_down[] = {0xF7, 0xD8, 0xA3, W, W, 0xB8, 0x00, W, 0x50,
 #define DOWN_IMM 7             /* the high byte of the direction in it */
 static uint32_t down_at;       /* linear address of that code, 0 = not found */
 static int up_view;            /* 1 = the down view looks up */
+static int leaving;            /* up view left for another view the game has not shown yet */
+static int leave_frames;       /* frames since then (for when the view number is not found) */
+/* the view number: a byte the views switch on (0 = ahead, 1-5, 5 = down) */
+static const uint16_t sig_vsw[] = {0xA0, W, W, 0x2A, 0xE4, 0x3D, 0x01, 0x00, 0x74, W, 0x3D, 0x02, 0x00, 0x74, W,
+                                   0x3D, 0x03, 0x00, 0x74, W, 0x3D, 0x04, 0x00, 0x74, W, 0x3D, 0x05, 0x00};
+static uint32_t vsw_at;        /* linear address of that code, 0 = not found */
 
 static void apply_up(Machine *m) {
     uint32_t a = down_at;
@@ -212,7 +219,7 @@ static void apply_up(Machine *m) {
             if (m->mem[p] == 0xF7 && DOWN_OK(p)) { down_at = a = p; break; }
         if (!a) return;
     }
-    m->mem[a + DOWN_IMM] = up_view && look_up ? 0x10 : 0x70;
+    m->mem[a + DOWN_IMM] = (up_view || leaving) && look_up ? 0x10 : 0x70;
 #undef DOWN_OK
 }
 
@@ -245,33 +252,56 @@ static int label_is(const uint8_t *v, const char *const *pat, int w, int dx) {
 static void label_up(Machine *m) {
     if (m->vmode != 0x13) return;
     uint8_t *v = m->mem + 0xA0000;
-    int up = up_view && look_up;
+    int up = (up_view || leaving) && look_up;
     if (up && label_is(v, lbl_down, 20, 0)) label_put(v, lbl_up, 9, 5);
     else if (!up && label_is(v, lbl_up, 9, 5)) label_put(v, lbl_down, 20, 0);
 }
 
-/* the hat or right stick: up gives the down view, looking up */
-static int look(Machine *m, int dir, int key) {
-    if (!look_up) return key;
-    up_view = dir == 3;
-    apply_up(m);
-    return up_view ? 0x4C : key;
+/* The view the game shows now (0 = ahead, 1-5; 5 = down), -1 = not known. */
+static int view_now(Machine *m) {
+    const size_t n = sizeof sig_vsw / 2;
+    if (!vsw_at || !match(m->mem + vsw_at, sig_vsw, n)) {
+        vsw_at = 0;
+        for (uint32_t p = 0x500; p < 0xA0000 - n; p++)
+            if (m->mem[p] == 0xA0 && match(m->mem + p, sig_vsw, n)) { vsw_at = p; break; }
+        if (!vsw_at) return -1;
+    }
+    if (!m->present_ds) return -1;
+    return m->mem[((uint32_t)m->present_ds << 4) + (m->mem[vsw_at + 1] | m->mem[vsw_at + 2] << 8)];
 }
 
-/* keypad 0 (not used by the game) looks up; the other keypad keys choose
- * the game's own views, so the down view looks down again */
-#define SDL_KP_1 89
-#define SDL_KP_9 97
-#define SDL_KP_0 98
-static int key(Machine *m, int sdl, int down, int repeat, int mods) {
-    (void)mods;
-    if (!look_up || !machine_in_3d(m)) return 0;
-    if (sdl == SDL_KP_0) {
-        if (down && !repeat) { up_view = 1; apply_up(m); }
-        if (!repeat) host_send_key(0x4C, down);
+/* While leaving the up view for another view, the down view keeps looking
+ * up (and its label says UP) until the game shows that other view: else
+ * it would look down, with DOWN on the panel, for a frame or two. */
+static void leave_check(Machine *m) {
+    if (!leaving) return;
+    int v = view_now(m);
+    if ((v >= 0 && v != 5) || ++leave_frames > 30) { leaving = 0; apply_up(m); }
+}
+
+/* the hat or right stick: up is keypad 0, the up view (below) */
+static int look(Machine *m, int dir, int key) {
+    (void)m;
+    if (!look_up) return key;
+    return dir == 3 ? 0x52 : key;
+}
+
+/* Every key the game gets, from the keyboard, a gamepad or stick button
+ * (set to KP0 or KP5 in the ini) or the hat: keypad 0 (not used by the
+ * game) is the up view, the down view (keypad 5) looking up; keypad 5
+ * looks down again; the other keypad keys choose the game's own views. */
+static int key_filter(Machine *m, int sc, int ext, int down) {
+    static int inject;
+    if (inject || ext || !look_up || !machine_in_3d(m)) return 0;
+    if (sc == 0x52) {
+        if (down) { up_view = 1; leaving = 0; apply_up(m); }
+        inject = 1; machine_key(m, 0x4C, 0, down); inject = 0;
         return 1;
     }
-    if (sdl >= SDL_KP_1 && sdl <= SDL_KP_9 && down) { up_view = 0; apply_up(m); }
+    if (down && sc == 0x4C) { up_view = 0; leaving = 0; apply_up(m); }
+    else if (down && sc >= 0x47 && sc <= 0x51 && sc != 0x4A && sc != 0x4E && (up_view || leaving)) {
+        up_view = 0; leaving = 1; leave_frames = 0;
+    }
     return 0;
 }
 
@@ -334,7 +364,7 @@ const GameInfo GAME = {
     .post_render = sky_bands,
     .frame_shown = frame_shown,
     .look = look,
-    .key = key,
+    .key_filter = key_filter,
     .view = &bob_view,
     .view_help = "; Experimental high-resolution 3D view (VGA only; Ctrl+F4 switches it): sky,\n; ground and polygons (land, sea, fields, buildings) are drawn at 2, 3 or 4\n; times the resolution; aircraft and the cockpit stay as they are. 0 = off\n",
     .post_help = "; Bands of colour in the sky in the flight view (VGA only): 3 = subtle, ending\n; in the game's own sky colour (default), 2 = subtle, as SWOTL draws them,\n; 1 = light to deep blue, 0 = the game's single sky colour\n",
