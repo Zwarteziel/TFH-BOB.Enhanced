@@ -2,7 +2,7 @@
 
 # Their Finest Hour: The Battle of Britain Enhanced
 
-Version 0.1.27
+Version 0.1.28
 
 In 1989 Lucasfilm Games released **Their Finest Hour: The Battle of Britain**,
 Lawrence Holland's sequel to Battlehawks 1942. You fly for the RAF or the
@@ -38,7 +38,7 @@ _Controls_
 - **Gamepad and flight sticks**: Play with a modern controller or a traditional joystick, also through a USB gameport adapter. The game's joystick question and calibration are answered for you.
 - **Keyboard flying**: The arrow keys drive a smooth virtual joystick while you fly. `keyboard_flight=classic` gives the game's own keyboard control.
 - **Look around**: The right stick or the hat of a flight stick switches between the cockpit views.
-- **Look up**: An addition: the game has no up view, only a down view. Pushing the hat or right stick up, or pressing keypad 0, looks up as far as the down view looks down, with the game's own camera, so aircraft above you are drawn as in any other view. The cockpit stays the one of the down view (its panel says DOWN). `look_up=0` in the ini file gives the old behaviour (hat up looks down).
+- **Look up**: An addition: the game has no up view, only a down view. Pushing the hat or right stick up, or pressing keypad 0, looks up as far as the down view looks down, with the game's own camera, so aircraft above you are drawn as in any other view. The cockpit stays the one of the down view; its panel says UP instead of DOWN (VGA). `look_up=0` in the ini file gives the old behaviour (hat up looks down).
 - **Menus**: The stick moves the mouse pointer in the menus.
 
 All these changes can be turned on or off in the ini file or with hotkeys.

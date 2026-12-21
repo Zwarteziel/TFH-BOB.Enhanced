@@ -86,6 +86,7 @@ static uint32_t est_code, est2_code;
 static uint16_t est_off;
 
 static int match(const uint8_t *p, const uint16_t *sig, size_t n);
+static void label_up(Machine *m);
 
 static void frame_estimate(Machine *m) {
     if (m->pace_fps <= 0) return;
@@ -155,6 +156,7 @@ static BobHorizon shown_hz;     /* the horizon of the frame on the screen */
 
 static void frame_shown(Machine *m) {
     static unsigned tries;
+    label_up(m);
     shown_hz.ok = 0;
     if (!m->post_fx || m->vmode != 0x13 || !m->present_ds) return;
     if (bv_found > 0 && m->mem[bv.base + bv.o_cam] != 0x2B) bv_found = 0;   /* overlay reloaded */
@@ -194,7 +196,7 @@ static void sky_bands(Machine *m, uint32_t *px, int w, int h) {
  * turns that into the camera, the horizon and everything else. The up view
  * is the down view with 0x1000 there (67.5 degrees up): the game's own
  * camera, so aircraft above are drawn as in any other view. The cockpit
- * stays the one of the down view (its panel says DOWN). */
+ * stays the one of the down view; its label says UP (below). */
 static const uint16_t sig_down[] = {0xF7, 0xD8, 0xA3, W, W, 0xB8, 0x00, W, 0x50, 0x2B, 0xC0, 0x50, 0x0E, 0xE8, W, W, 0x83, 0xC4, 0x04};
 #define DOWN_IMM 7             /* the high byte of the direction in it */
 static uint32_t down_at;       /* linear address of that code, 0 = not found */
@@ -212,6 +214,40 @@ static void apply_up(Machine *m) {
     }
     m->mem[a + DOWN_IMM] = up_view && look_up ? 0x10 : 0x70;
 #undef DOWN_OK
+}
+
+/* The panel's view label: DOWN (white letters, 5 rows, on black) becomes
+ * UP while the down view looks up. Only where the game's own DOWN is on
+ * the screen (VGA), so nothing else is ever drawn over. */
+#define LBL_X 149
+#define LBL_Y 108
+static const char *const lbl_down[5] = {
+    "111000110010001010010", "100101001010001011010", "100101001010101011110",
+    "100101001001010010110", "111000110001010010010" };
+static const char *const lbl_up[5] = {
+    "100101110", "100101001", "100101110", "100101000", "011001000" };
+static void label_put(uint8_t *v, const char *const *pat, int w, int dx) {
+    for (int r = 0; r < 5; r++) {
+        for (int x = 0; x < 21; x++) v[(LBL_Y + r) * 320 + LBL_X + x] = 0;
+        for (int x = 0; x < w; x++) if (pat[r][x] == '1') v[(LBL_Y + r) * 320 + LBL_X + dx + x] = 15;
+    }
+}
+static int label_is(const uint8_t *v, const char *const *pat, int w, int dx) {
+    for (int r = 0; r < 5; r++)
+        for (int x = 0; x < 21; x++) {
+            int on = x >= dx && x < dx + w && pat[r][x - dx] == '1';
+            if (v[(LBL_Y + r) * 320 + LBL_X + x] != (on ? 15 : 0)) return 0;
+        }
+    return 1;
+}
+/* the game draws the label only when the view changes: put back DOWN when
+ * the down view looks down again */
+static void label_up(Machine *m) {
+    if (m->vmode != 0x13) return;
+    uint8_t *v = m->mem + 0xA0000;
+    int up = up_view && look_up;
+    if (up && label_is(v, lbl_down, 20, 0)) label_put(v, lbl_up, 9, 5);
+    else if (!up && label_is(v, lbl_up, 9, 5)) label_put(v, lbl_down, 20, 0);
 }
 
 /* the hat or right stick: up gives the down view, looking up */
