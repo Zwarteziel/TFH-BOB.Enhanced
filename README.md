@@ -38,7 +38,7 @@ _Controls_
 - **Gamepad and flight sticks**: Play with a modern controller or a traditional joystick, also through a USB gameport adapter. The game's joystick question and calibration are answered for you.
 - **Keyboard flying**: The arrow keys drive a smooth virtual joystick while you fly. `keyboard_flight=classic` gives the game's own keyboard control.
 - **Look around**: The right stick or the hat of a flight stick switches between the cockpit views.
-- **Look up**: An addition: the game has no up view, only a down view. Pushing the hat or right stick up, or pressing keypad 0, looks up as far as the down view looks down, with the game's own camera, so aircraft above you are drawn as in any other view. The cockpit stays the one of the down view; its panel says UP instead of DOWN (VGA). A gamepad or flight stick button can be given the up view (`KP0`) or the down view (`KP5`) in the ini file, like any other key. `look_up=0` in the ini file gives the old behaviour (hat up looks down).
+- **Look up**: the game has no up view, only down. Pushing the hat or right stick up, or pressing keypad 0, now looks up with the game's own camera. The cockpit stays the one of the down view, though its panel says UP instead of DOWN. A gamepad or flight stick button can be given the up view (`KP0`) or the down view (`KP5`) in the ini file, like any other key. `look_up=0` in the ini file gives the old behaviour (hat up looks down).
 - **Menus**: The stick moves the mouse pointer in the menus.
 
 All these changes can be turned on or off in the ini file or with hotkeys.
