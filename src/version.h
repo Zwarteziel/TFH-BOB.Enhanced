@@ -2,5 +2,5 @@
 #ifndef BOB_VERSION_H
 #define BOB_VERSION_H
 #define APP_VERSION "0.1.32"
-#define APP_VERSION_NUM 0,1,31,0
+#define APP_VERSION_NUM 0,1,32,0
 #endif
