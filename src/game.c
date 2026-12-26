@@ -13,6 +13,7 @@
 #include "game.h"
 #include "icon.inc"
 #include "bob.h"
+#include "sprites.h"
 #include "machine.h"
 
 static int look_up = 1;         /* ini look_up: hat up and keypad 0 look up */
@@ -29,14 +30,19 @@ static void ini_write(FILE *f, const Config *c) {
         "; Look up (an addition: the game has no up view) with the hat or right stick\n"
         "; pushed up and with keypad 0: as far up as the game's own down view (keypad\n"
         "; 5) looks down. 1 = on (default), 0 = hat up looks down, as in the game\n"
-        "look_up=%d\n",
-        c->graphics == 1 ? "ega" : "vga", c->detail, look_up);
+        "look_up=%d\n"
+        "; Aircraft, smoke and explosions in the high-resolution 3D view (hires): 0 = as\n"
+        "; the game draws them, 1 = at the high resolution, 2 = also with smooth edges\n"
+        "; (default)\n"
+        "hires_aircraft=%d\n",
+        c->graphics == 1 ? "ega" : "vga", c->detail, look_up, hires_aircraft);
 }
 
 static int ini_read(Config *c, const char *k, const char *v) {
     if (!strcmp(k, "graphics")) { c->graphics = !strcasecmp(v, "ega") ? 1 : 0; return 1; }
     if (!strcmp(k, "detail")) { c->detail = atoi(v); return 1; }
     if (!strcmp(k, "look_up")) { look_up = atoi(v) != 0; return 1; }
+    if (!strcmp(k, "hires_aircraft")) { int n = atoi(v); hires_aircraft = n < 0 ? 0 : n > 2 ? 2 : n; return 1; }
     return 0;
 }
 
@@ -366,7 +372,7 @@ const GameInfo GAME = {
     .look = look,
     .key_filter = key_filter,
     .view = &bob_view,
-    .view_help = "; Experimental high-resolution 3D view (VGA only; Ctrl+F4 switches it): sky,\n; ground and polygons (land, sea, fields, buildings) are drawn at 2, 3 or 4\n; times the resolution; aircraft and the cockpit stay as they are. 0 = off\n",
+    .view_help = "; Experimental high-resolution 3D view (VGA only; Ctrl+F4 switches it): sky,\n; ground and polygons (land, sea, fields, buildings) are drawn at 2, 3 or 4\n; times the resolution, and so are the aircraft; the cockpit stays as it is.\n; 0 = off\n",
     .post_help = "; Bands of colour in the sky in the flight view (VGA only): 3 = subtle, ending\n; in the game's own sky colour (default), 2 = subtle, as SWOTL draws them,\n; 1 = light to deep blue, 0 = the game's single sky colour\n",
     .dots_help = "; Ground dots (an addition, not in the original): points fixed on the ground\n; that show your height above it when flying low. Only with the high-resolution\n; 3D view. 1 = on, 0 = off (default). Ctrl+D switches them during the game\n",
     .dots_spacing = 120,

@@ -11,8 +11,12 @@
  *  - polygons (land, sea, fields, buildings): projected with 32-bit screen
  *    coordinates; the same projection is done here in floating point and
  *    the polygon's corners are taken from it before the game clips them;
- *  - everything else (aircraft, bullets, lines, the cockpit frame): left as
- *    the game drew it.
+ *  - pictures (aircraft, smoke, fire, explosions): 51 views of each, picked
+ *    by angle, scaled by distance and turned with the horizon. The same view
+ *    is drawn again from the large set of pictures (the game takes the small
+ *    set far away), at the precise place and size (pc/sprites.h);
+ *  - everything else (bullets, lines, the cockpit frame): left as the game
+ *    drew it.
  *
  * Every write to the buffer is attributed to one of these by the routine
  * that makes it. When the picture is composed, each game pixel drawn by
@@ -28,11 +32,18 @@
  *   1FF9:590A  sky and ground (far); sky word [74D2], ground colour [74CA]
  *   1FF9:DBE0  clips a polygon to the screen (list, count)
  *   1FF9:DDD8  fills a polygon (list, colour, count << 4 | flags)
- *   1FF9:D0CC  copies the buffer to the screen (present) */
+ *   1FF9:D0CC  copies the buffer to the screen (present)
+ * and for the pictures (offsets of the Classics version, segment 1FF1):
+ *   05FA:0000  draws an aircraft or effect (far): picks the pictures
+ *   1FF1:41FE  world point -> screen, at 4388 the result (x, y) as above
+ *   1FF1:46AF  distance -> scale / 4 from two tables; 4DD0 value * factor
+ *   1FF1:01B3  sets the angle and the colours
+ *   1FF1:0238  draws a picture (x, y, scale / 256, far pointer) */
 #include "machine.h"
 #include "game.h"
 #include "bob.h"
 #include "dots.h"
+#include "sprites.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,14 +56,30 @@ uint32_t bob_sky_colour(int mode, double d);   /* game.c: sky band at d pixels a
 #define MAX_POLYS 1024
 #define MAX_VERTS 8192
 #define HASH_SIZE 4096
+#define MAX_SPRITES 512
+#define MAX_POINTS 512
 #define W 0x100
 
-enum { OWN_OTHER = 0, OWN_BG = 1, OWN_POLY = 2, OWN_LINE = 0xFFF0 };   /* owner: 2 + polygon number */
-enum { ID_SKY = 0xFFFF, ID_GROUND = 0xFFFE, ID_NONE = 0xFFFD };
+enum { OWN_OTHER = 0, OWN_BG = 1, OWN_POLY = 2, OWN_SPRITE = 0x8000, OWN_LINE = 0xFFF0 };   /* owner: 2 + polygon number, 8000h + picture number */
+enum { ID_SKY = 0xFFFF, ID_GROUND = 0xFFFE, ID_NONE = 0xFFFD, ID_SPRITE = 0x8000 /* | colour */ };
 
 typedef struct { float x, y; } V2;
 typedef struct { uint32_t first; uint16_t n; uint8_t col, par, gnd; } Poly;   /* gnd: lies on the ground */
 typedef struct { int32_t x, y; float fx, fy; uint32_t gen; int8_t gnd; } Slot;  /* gnd: 1 on the ground, 0 not */
+
+typedef struct { int32_t x, y; float fx, fy; } Point;           /* a projected object: the game's rounded place, the precise one */
+
+/* the routines that draw pictures, and their variables */
+typedef struct {
+    int ok;
+    uint32_t caller;            /* linear address of the caller (05FA:0000) */
+    uint16_t o_world, o_world_ret, o_scale, o_mul, o_angle, o_draw, o_draw_in, o_draw_ret;
+    uint16_t v_t1, v_t2;        /* scale by distance / 256 and / 65536 */
+    uint16_t v_ptr;             /* far pointer to the table of far pointers */
+    uint16_t v_small, v_large;  /* first picture of the sets: of this object, */
+    uint16_t v_smallk, v_largek;/* by kind of object */
+    uint16_t v_col, v_mir, v_ox, v_oy;
+} SprVars;
 
 typedef struct {
     int ok; uint64_t serial;
@@ -69,6 +96,7 @@ typedef struct {
     int cam_ok; BobCam cam;             /* for the ground dots */
     Poly polys[MAX_POLYS]; int np;
     V2 verts[MAX_VERTS]; int nv;
+    Sprite spr[MAX_SPRITES]; uint16_t spr_np[MAX_SPRITES]; int ns;   /* spr_np: polygons drawn before it */
 } Frame;
 
 typedef struct {
@@ -87,6 +115,13 @@ typedef struct {
     /* projection in floating point, by the rounded result */
     Slot hash[HASH_SIZE]; uint32_t gen;
     int pend_ok; float pend_x, pend_y; int8_t pend_g;
+    /* pictures */
+    SprVars sv; SpriteCache *sprites;
+    int spr_active;             /* a picture is being drawn that is drawn again */
+    Point pts[MAX_POINTS]; int npts;
+    int pt_ok; float pt_x, pt_y;
+    uint16_t angle; uint32_t dist; uint16_t mul_v, mul_f;
+    struct { int16_t gx, gy; int n; uint32_t gen; float x, y; } follow[256];
     /* polygon before clipping (DBE0), for the next fill */
     uint16_t pre_list; int pre_ok; uint32_t pre_first; int pre_n, pre_gnd;
     int active;                 /* polygon being filled, -1 = none */
@@ -102,6 +137,10 @@ typedef struct {
     double hz[3];                      /* its horizon (ga, gb, gc) */
     uint64_t frames, hits, misses, polys;
 } Hires;
+
+/* where the middle of a picture's middle pixel lies in the game's pixel */
+#define SPR_X 0.5f
+#define SPR_Y 0.5f
 
 static uint16_t rd16(const Machine *m, uint32_t a) { return (uint16_t)(m->mem[a] | m->mem[a + 1] << 8); }
 static int32_t rd32(const Machine *m, uint32_t a) { return (int32_t)((uint32_t)rd16(m, a) | (uint32_t)rd16(m, a + 2) << 16); }
@@ -211,12 +250,59 @@ int bob_find(BobVars *v, Machine *m) {
     return r;
 }
 
+/* the routines for the pictures; without them the pictures stay as the game
+ * draws them */
+static int find_sprites(Hires *h, Machine *m) {
+    static const uint16_t sig[] = {0x83, 0xC4, 0x0C, 0xFF, 0x46, 0xE2, 0xFF, 0x46, 0xE8, 0xFE, 0x46, 0xDC, 0x8A, 0x46, 0xF0};
+    SprVars *v = &h->sv;
+    const BobVars *bv = &h->bv;
+    uint32_t b = bv->base;
+    for (long a = 0x500 + 0x275; (a = find(m, (uint32_t)a, 0xA0000, sig, sizeof sig / 2)) >= 0; a++) {
+        uint32_t A = (uint32_t)a - 0x275;
+        uint16_t seg[4], off[4], cam;
+        static const uint16_t calls[4] = {0x72, 0xB2, 0x19C, 0x270};
+        int ok = m->mem[A] == 0x55;
+        for (int i = 0; i < 4; i++) {
+            ok = ok && m->mem[A + calls[i]] == 0x9A;
+            off[i] = rd16(m, A + calls[i] + 1); seg[i] = rd16(m, A + calls[i] + 3);
+            ok = ok && seg[i] == bv->cs;
+        }
+        if (!ok) continue;
+        v->caller = A;
+        v->o_scale = off[0]; v->o_angle = off[1]; v->o_mul = off[2]; v->o_draw = off[3];
+        v->o_draw_in = (uint16_t)(v->o_draw + 0x77); v->o_draw_ret = (uint16_t)(v->o_draw + 0x7D);
+        v->o_world = (uint16_t)(bv->o_p - 0x1B2); v->o_world_ret = (uint16_t)(bv->o_p - 0x28);
+        if (m->mem[b + v->o_draw] != 0x55 || m->mem[b + v->o_draw_in] != 0xE8 || m->mem[b + v->o_draw_ret] != 0xCB) return 0;
+        if (m->mem[b + v->o_world] != 0x55 || m->mem[b + (uint16_t)(v->o_world_ret - 3)] != 0xE8) return 0;
+        if ((uint16_t)(v->o_world_ret + rd16(m, b + (uint16_t)(v->o_world_ret - 2))) != bv->o_p) return 0;
+        OPND(b, v->o_world + 0x0A, cam, 0x2B, 0x1E);
+        if (cam != bv->v_cam[0]) return 0;
+        OPND(b, v->o_scale + 0x1B, v->v_t1, 0x8A, 0x8F);
+        OPND(b, v->o_scale + 0x36, v->v_t2, 0x8A, 0x8F);
+        OPND(b, v->o_angle + 0x1D, v->v_col, 0x89, 0x84);
+        OPND(b, v->o_draw + 0x89, v->v_mir, 0xF7, 0x06);
+        OPND(b, v->o_draw + 0x97, v->v_ox, 0x02, 0x06);
+        OPND(b, v->o_draw + 0xA3, v->v_oy, 0x02, 0x06);
+        OPND(A, 0x25A, v->v_ptr, 0x03, 0x1E);
+        OPND(A, 0x22B, v->v_small, 0x03, 0x06);
+        OPND(A, 0x249, v->v_large, 0x03, 0x06);
+        OPND(A, 0x204, v->v_smallk, 0x8B, 0x87);
+        OPND(A, 0x214, v->v_largek, 0x8B, 0x87);
+        return 1;
+    }
+    return 0;
+}
+
 static int find_all(Hires *h, Machine *m) {
     int r = bob_find(&h->bv, m);
     if (r <= 0) return r;
+    h->sv.ok = find_sprites(h, m);
     memset(h->bpmap, 0, sizeof h->bpmap);
     const uint16_t bps[] = {h->bv.o_proj, h->bv.o_proj_ret, h->bv.o_clip, h->bv.o_poly, h->bv.o_poly_ret, h->bv.o_bg, h->bv.o_line, h->bv.o_line_ret};
     for (size_t i = 0; i < sizeof bps / sizeof bps[0]; i++) h->bpmap[bps[i] >> 3] |= (uint8_t)(1 << (bps[i] & 7));
+    const uint16_t sps[] = {h->sv.o_world, h->sv.o_world_ret, h->sv.o_scale, h->sv.o_mul, h->sv.o_angle, h->sv.o_draw_in, h->sv.o_draw_ret};
+    if (h->sv.ok)
+        for (size_t i = 0; i < sizeof sps / sizeof sps[0]; i++) h->bpmap[sps[i] >> 3] |= (uint8_t)(1 << (sps[i] & 7));
     return 1;
 }
 
@@ -224,7 +310,8 @@ static void *hires_create(void) {
     Hires *h = calloc(1, sizeof *h);
     if (!h) return NULL;
     h->cur = calloc(1, sizeof(Frame)); h->shown = calloc(1, sizeof(Frame)); h->pend_fr = calloc(1, sizeof(Frame));
-    if (!h->cur || !h->shown || !h->pend_fr) { free(h->cur); free(h->shown); free(h->pend_fr); free(h); return NULL; }
+    h->sprites = sprites_create();
+    if (!h->cur || !h->shown || !h->pend_fr || !h->sprites) { sprites_destroy(h->sprites); free(h->cur); free(h->shown); free(h->pend_fr); free(h); return NULL; }
     h->active = -1; h->gen = 1; h->s = 1;
     return h;
 }
@@ -232,6 +319,7 @@ static void *hires_create(void) {
 static void hires_destroy(void *v) {
     Hires *h = v;
     if (!h) return;
+    sprites_destroy(h->sprites);
     free(h->cur); free(h->shown); free(h->pend_fr); free(h->pend); free(h->pold); free(h->ptag); free(h->own); free(h->hid); free(h->gmask);
     free(h);
 }
@@ -379,6 +467,138 @@ static void on_proj_ret(Hires *h, Machine *m, CPU *c) {
     h->pend_ok = 0;
 }
 
+/* ---------------------------------------------------------- pictures */
+/* 41FE: a point in the world (an aircraft, an explosion) to the screen */
+static void on_world(Hires *h, Machine *m, CPU *c) {
+    uint32_t sp = ((uint32_t)c->s[SS] << 4) + c->r[SP];
+    BobCam cam; BobProj p;
+    h->pt_ok = 0;
+    bob_camera(&h->bv, m, c->s[DS], &cam);
+    bob_proj(&h->bv, m, c->s[DS], &p);
+    double d[3], q[3];
+    for (int i = 0; i < 3; i++) d[i] = (double)rd32(m, sp + 4 + 4 * (uint32_t)i) - cam.pos[i];
+    for (int i = 0; i < 3; i++) q[i] = cam.M[i][0] * d[0] + cam.M[i][1] * d[1] + cam.M[i][2] * d[2];
+    if (q[2] <= 0) return;
+    double X = 120.0 * q[0] / q[2], Y = 120.0 * q[1] / q[2];
+    h->pt_x = (float)(X * p.C - Y * p.S + p.ox);
+    h->pt_y = (float)(p.k * (X * p.S + Y * p.C) - p.c9c + p.oy);
+    h->pt_ok = 1;
+}
+
+static void on_world_ret(Hires *h, Machine *m, CPU *c) {
+    if (!h->pt_ok || c->r[AX] != 0) { h->pt_ok = 0; return; }
+    h->pt_ok = 0;
+    uint32_t d = (uint32_t)c->s[DS] << 4;
+    int32_t ix = rd32(m, d + rd16(m, h->bv.base + h->bv.o_p + 0x0E)), iy = rd32(m, d + rd16(m, h->bv.base + h->bv.o_p + 0x42));
+    if (fabsf(h->pt_x - (float)ix) > 2.5f || fabsf(h->pt_y - (float)iy) > 2.5f || h->npts >= MAX_POINTS) return;
+    h->pts[h->npts++] = (Point){ix, iy, h->pt_x, h->pt_y};
+}
+
+/* The outside camera keeps the aircraft it follows on the same pixel, but
+ * aims in small jerks that the game's rounding hides. An object that has
+ * stayed on the pixel in the middle of the view for a while is kept at its
+ * mean place. */
+static V2 steady(Hires *h, int obj, int gx, int gy, int mid, V2 p) {
+    if (abs(gx - mid) > 1) { h->follow[obj].n = 0; return p; }
+    int same = h->follow[obj].n && h->follow[obj].gx == gx && h->follow[obj].gy == gy && h->gen - h->follow[obj].gen <= 1;
+    if (!same) { h->follow[obj].n = 0; h->follow[obj].x = p.x; h->follow[obj].y = p.y; }
+    h->follow[obj].gx = (int16_t)gx; h->follow[obj].gy = (int16_t)gy;
+    if (!same || h->follow[obj].gen != h->gen) {   /* once per frame */
+        if (h->follow[obj].n < 1000) h->follow[obj].n++;
+        h->follow[obj].x += (p.x - h->follow[obj].x) / 24.f;
+        h->follow[obj].y += (p.y - h->follow[obj].y) / 24.f;
+        h->follow[obj].gen = h->gen;
+    }
+    float w = (h->follow[obj].n - 8) / 16.f;
+    w = w < 0.f ? 0.f : w > 1.f ? 1.f : w;
+    return (V2){p.x + (h->follow[obj].x - p.x) * w, p.y + (h->follow[obj].y - p.y) * w};
+}
+
+/* scale / 4 for a distance, without the steps of the game's tables */
+static float smooth_scale(const Machine *m, uint32_t t1, uint32_t t2, uint32_t dist) {
+    uint32_t hi = dist >> 16;
+    if (hi) {
+        const uint8_t *tb = m->mem + t2 + (hi & 0xFF);
+        return (float)tb[0] + ((float)tb[1] - (float)tb[0]) * (float)(dist & 0xFFFF) / 65536.f;
+    }
+    /* the table holds whole numbers, far away the same one a few times: the
+     * mean of the entries around */
+    float at = (float)dist / 256.f, sum = 0, wt = 0, r = at < 60.f ? 1.f + at / 30.f : 3.f;
+    for (int i = (int)ceilf(at - r); i <= at + r; i++) {
+        if (i < 0 || i > 256) continue;
+        float w = r - fabsf(i - at);
+        sum += w * m->mem[t1 + (uint32_t)i]; wt += w;
+    }
+    return wt > 0 ? sum / wt : m->mem[t1 + (dist >> 8)];
+}
+
+/* inside 0238: a picture is about to be drawn */
+static void on_sprite(Hires *h, Machine *m, CPU *c) {
+    const SprVars *v = &h->sv;
+    Frame *f = h->cur;
+    h->spr_active = 0;
+    if (!hires_aircraft || f->ns >= MAX_SPRITES) return;
+    uint32_t ss = (uint32_t)c->s[SS] << 4, d = (uint32_t)c->s[DS] << 4;
+    uint16_t bp = c->r[BP];
+#define ARG(o) rd16(m, ss + (uint16_t)(bp + (o)))
+    int gx = (int16_t)ARG(6), gy = (int16_t)ARG(8), sc = ARG(0xA);
+    uint16_t po = ARG(0xC), pseg = ARG(0xE), cb = ARG(0);
+    uint32_t ret = ((uint32_t)ARG(4) << 4) + ARG(2), data = ((uint32_t)pseg << 4) + po;
+    if (sc < 1 || data >= 0xA0000) return;
+    Sprite *s = &f->spr[f->ns];
+    memset(s, 0, sizeof *s);
+    s->img = -1;
+    s->ox = (int8_t)m->mem[d + v->v_ox]; s->oy = (int8_t)m->mem[d + v->v_oy];
+    /* the scale from the distance, without the steps */
+    float scale = sc / 256.f, fac = h->mul_f == 0xFFFF ? 1.f : h->mul_f / 65536.f;
+    float t = smooth_scale(m, d + v->v_t1, d + v->v_t2, h->dist);
+    int g1 = (int)(h->mul_v * fac + 0.5f), twice = 0;
+    if (abs(g1 - sc) <= 1 || (twice = abs(2 * g1 - sc) <= 2)) {
+        if ((h->dist >> 16) < 0x100 && fabsf(t * 4.f - h->mul_v) <= 8.f) scale = t * 4.f * fac * (twice ? 2.f : 1.f) / 256.f;
+        else scale = h->mul_v * fac * (twice ? 2.f : 1.f) / 256.f;   /* a fixed scale (the followed aircraft) */
+    }
+    /* the same picture in the large set */
+    int obj = -1;
+#define LOC(o) rd16(m, ss + (uint16_t)(cb - (o)))
+    if (ret == v->caller + 0x275) {
+        obj = rd16(m, ss + (uint16_t)(cb + 0x0A)) & 0xFF;
+        uint16_t k = (uint16_t)(ARG(-2) * 2), idx = LOC(0x0C), small, large;   /* DI saved on the stack: the kind */
+        uint8_t view = m->mem[d + LOC(0x1E)];
+        uint16_t word = rd16(m, d + (uint16_t)(LOC(2) + 2 * view));
+        if (word & 0x8000) { small = rd16(m, d + v->v_small); large = rd16(m, d + v->v_large); }
+        else { small = rd16(m, d + (uint16_t)(v->v_smallk + k)); large = rd16(m, d + (uint16_t)(v->v_largek + k)); }
+        uint32_t tab = ((uint32_t)rd16(m, d + v->v_ptr + 2) << 4) + rd16(m, d + v->v_ptr);
+        if (small && large && twice && idx == (uint16_t)(small + (word & 0x7FFF)) && idx < 4096 && tab < 0x9C000 &&
+            rd16(m, tab + 4u * idx) == po && rd16(m, tab + 4u * idx + 2) == pseg) {
+            uint32_t li = (uint32_t)large + (word & 0x7FFF), a = li < 4096 ? ((uint32_t)rd16(m, tab + 4 * li + 2) << 4) + rd16(m, tab + 4 * li) : 0xA0000;
+            if (a >= 0x500 && a < 0x9FF00) s->img = sprites_get(h->sprites, m->mem + a, 0xA0000 - a > 16384 ? 16384 : 0xA0000 - a, &s->key);
+            /* the same view: half as large, give or take a pixel */
+            if (s->img >= 0) { scale *= 0.5f; s->ox *= 2.f; s->oy *= 2.f; }
+        }
+    }
+    if (s->img < 0) s->img = sprites_get(h->sprites, m->mem + data, 0xA0000 - data > 16384 ? 16384 : 0xA0000 - data, &s->key);
+    if (s->img < 0) return;
+    /* the precise place */
+    V2 p = {(float)gx, (float)gy};
+    int exact = 0;
+    for (int i = h->npts - 1; i >= 0 && !exact; i--)
+        if ((int16_t)h->pts[i].x == gx && (int16_t)h->pts[i].y == gy) { p.x = h->pts[i].fx; p.y = h->pts[i].fy; exact = 1; }
+    if (obj >= 0 && exact) {
+        BobProj pj;
+        bob_proj(&h->bv, m, c->s[DS], &pj);
+        p = steady(h, obj, gx, gy, (int)pj.ox, p);
+    }
+    s->x = p.x + SPR_X;
+    s->row = (float)rd16(m, d + h->bv.v_R) - p.y + SPR_Y;
+    s->scale = scale;
+    float w = h->angle * 6.2831853f / 65536.f;
+    s->turned = h->angle != 0; s->c = cosf(w); s->s = sinf(w);
+    s->mirror = (rd16(m, d + v->v_mir) & 0x8000) != 0;
+    for (int i = 0; i < 16; i++) s->cmap[i] = m->mem[d + v->v_col + 2 * (uint32_t)i] & 15;
+    f->spr_np[f->ns++] = (uint16_t)f->np;
+    h->spr_active = 1;
+}
+
 /* ---------------------------------------------------------- polygons */
 static int add_verts(Hires *h, Machine *m, uint32_t list, int n, uint32_t *first, int *gnd) {
     Frame *f = h->cur;
@@ -446,6 +666,16 @@ static void hires_breakpoint(void *v, Machine *m, CPU *c) {
     else if (ip == h->bv.o_bg) on_bg(h, m, c);
     else if (ip == h->bv.o_line) { h->line_active = 1; h->lines++; }
     else if (ip == h->bv.o_line_ret) h->line_active = 0;
+    else if (h->sv.ok) {
+        uint32_t sp = ((uint32_t)c->s[SS] << 4) + c->r[SP];
+        if (ip == h->sv.o_world) on_world(h, m, c);
+        else if (ip == h->sv.o_world_ret) on_world_ret(h, m, c);
+        else if (ip == h->sv.o_scale) h->dist = (uint32_t)rd32(m, sp + 4);
+        else if (ip == h->sv.o_mul) { h->mul_v = rd16(m, sp + 4); h->mul_f = rd16(m, sp + 6); }
+        else if (ip == h->sv.o_angle) h->angle = rd16(m, sp + 4);
+        else if (ip == h->sv.o_draw_in) on_sprite(h, m, c);
+        else if (ip == h->sv.o_draw_ret) h->spr_active = 0;
+    }
 }
 
 /* ------------------------------------------------------ write tracking */
@@ -467,7 +697,7 @@ static void resolve(Hires *h, Machine *m, uint32_t i) {
     for (int k = 0; k < 2; k++) {
         int sh = k ? 0 : 4, nn = now >> sh & 15, on = old >> sh & 15;
         int take = nn != on || tag == OWN_BG;
-        if (!take && tag >= OWN_POLY && tag < OWN_LINE) {
+        if (!take && tag >= OWN_POLY && tag < OWN_SPRITE) {
             /* unchanged: still the polygon's own colour there? (edges of a
              * span are written with a mask that keeps the neighbours) */
             Poly *p = &h->cur->polys[tag - OWN_POLY];
@@ -486,7 +716,8 @@ static void hires_data_write(void *v, Machine *m, CPU *c, uint32_t a) {
     uint16_t tag = OWN_OTHER;
     if (c->s[CS] == h->bv.cs) {
         /* the polygon filler (DDD8 up to its span routine) or sky and ground */
-        if (h->active >= 0 && (uint16_t)(c->ip - h->bv.o_poly) < 0x6A0) tag = (uint16_t)(OWN_POLY + h->active);
+        if (h->spr_active) tag = (uint16_t)(OWN_SPRITE + h->cur->ns - 1);
+        else if (h->active >= 0 && (uint16_t)(c->ip - h->bv.o_poly) < 0x6A0) tag = (uint16_t)(OWN_POLY + h->active);
         else if ((uint16_t)(c->ip - h->bv.o_bg) < 0x620) tag = OWN_BG;
         else if (h->line_active) tag = OWN_LINE;
     }
@@ -589,9 +820,10 @@ static void hires_present(void *v, Machine *m, CPU *c) {
 reset:
     /* the next frame */
     f = h->cur;
-    f->np = 0; f->nv = 0; f->ok = 0;
+    f->np = 0; f->nv = 0; f->ns = 0; f->ok = 0;
     for (int i = 0; i < 64; i++) { f->pat[i][0] = rd16(m, d + (uint16_t)(h->bv.v_pat + i * 4)); f->pat[i][1] = rd16(m, d + (uint16_t)(h->bv.v_pat + i * 4 + 2)); }
     h->hz_ok = 0; h->cam_ok = 0; h->active = -1; h->pre_ok = 0; h->line_active = 0;
+    h->spr_active = 0; h->npts = 0;
     h->gen++;
     if (!h->gen) h->gen = 1;
 }
@@ -718,7 +950,11 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
     }
     /* polygons in the order drawn */
     V2 tv[64];
-    for (int i = 0; fresh && i < f->np; i++) {
+    int ns = 0;
+    for (int i = 0; fresh && i <= f->np; i++) {
+        for (; ns < f->ns && (f->spr_np[ns] <= i || i == f->np); ns++)
+            sprites_draw_map(h->sprites, &f->spr[ns], hid, ID_SPRITE, HW, HH, n);
+        if (i == f->np) break;
         Poly *p = &f->polys[i];
         for (int k = 0; k < p->n; k++) {
             V2 a = f->verts[p->first + k];
@@ -759,7 +995,8 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
             uint8_t b = f->buf[pi >> 1];
             int nib = col & 1 ? b & 15 : b >> 4, use, skyn = pattern_nib(f->sky_word, col);
             uint32_t c;
-            if (id == ID_NONE) use = nib;
+            if (id >= ID_SPRITE && id < ID_SPRITE + 16) use = id & 15;
+            else if (id == ID_NONE) use = nib;
             else if (id == ID_SKY) {
                 if (bands && f->hz_ok) {
                     double d = ga * ((x + 0.5) * gx_k - 0.5) + gb * grow + gc;
@@ -769,7 +1006,7 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
                 use = skyn;
             } else if (id == ID_GROUND) {
                 if (o == OWN_BG && nib != skyn) use = nib;
-                else if (f->ground_on) use = pattern_nib(f->pat[f->ground_col][row & 1], col);
+                else if (f->ground_on || (o >= OWN_SPRITE && o < OWN_LINE)) use = pattern_nib(f->pat[f->ground_col][row & 1], col);
                 else use = nib;
             } else {
                 Poly *p = &f->polys[id];
@@ -777,7 +1014,7 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
             }
             c = f->nib_rgba[use];
             if (m->hires_sources) {
-                uint32_t t = o == OWN_BG ? 0xFF00C000u : 0xFFC00000u;
+                uint32_t t = id >= ID_SPRITE && id < ID_SPRITE + 16 ? 0xFFC0C000u : o == OWN_BG ? 0xFF00C000u : 0xFFC00000u;
                 c = ((c >> 1) & 0x7F7F7F) + ((t >> 1) & 0x7F7F7F) + 0xFF000000u;
             }
             dst[x] = c;
@@ -797,6 +1034,7 @@ static void hires_debug(void *v, Machine *m, FILE *out) {
             for (int k = 0; k < p->n; k++) fprintf(out, " (%.2f,%.2f)", f->verts[p->first + k].x, f->verts[p->first + k].y);
             fprintf(out, "\n");
         }
+    fprintf(out, "[hires] pictures: found=%d, %d in this frame\n", h->sv.ok, f->ns);
     fprintf(out, "[hires] lines=%llu found=%d cs=%04X frames=%llu polys=%llu proj hit=%llu miss=%llu | shown: ok=%d np=%d view %dx%d at %d,%d R=%d hz=%d s=%d ay=%.4f az=%.4f C=%.4f S=%.4f\n",
         (unsigned long long)h->lines, h->found, h->bv.cs, (unsigned long long)h->frames, (unsigned long long)h->polys, (unsigned long long)h->hits, (unsigned long long)h->misses,
         f->ok, f->np, f->vw, f->vh, f->x0, f->y0, f->R, f->hz_ok, f->s, f->pj.ay, f->pj.az, f->pj.C, f->pj.S);
