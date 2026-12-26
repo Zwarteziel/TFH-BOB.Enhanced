@@ -79,6 +79,7 @@ static void config_defaults(Config *cfg) {
     cfg->frame_pacing = 1;
     cfg->sky_bands = 1;
     cfg->ground_dots_sea = 1;
+    cfg->ground_dots_spacing = GAME.dots_spacing;
     cfg->pointer_speed = 1.0f;
     if (GAME.defaults) GAME.defaults(cfg);
 }
@@ -132,7 +133,17 @@ static void config_write(const char *path, const Config *c) {
     else
         fprintf(f, "; Higher gives a smoother 3D view.\n");
     fprintf(f, "mips=%g\n", c->mips);
-    if (GAME.default_fps > 0 && GAME.fps_help)
+    if (GAME.default_fps > 0 && GAME.fps_help && GAME.fps_by_clock)
+        fprintf(f, "%sframe_rate=%g\n"
+                   "; Fit the frame rate to the monitor, so that every frame stays on the\n"
+                   "; screen equally long and the picture moves evenly: the nearest rate that\n"
+                   "; divides the refresh rate and fits the game's own timer, which then runs\n"
+                   "; up to 2%% faster or slower so that every frame lasts the same number of\n"
+                   "; its ticks (60 on 60 and 120 Hz, 48 on 144 Hz). When the game cannot draw\n"
+                   "; that many (a busy sky), a lower rate until it can again. on or off (off:\n"
+                   "; exactly frame_rate)\n"
+                   "frame_pacing=%s\n", GAME.fps_help, c->frame_rate, c->frame_pacing ? "on" : "off");
+    else if (GAME.default_fps > 0 && GAME.fps_help)
         fprintf(f, "%sframe_rate=%g\n"
                    "; Fit the frame rate to the monitor, so that every frame stays on the\n"
                    "; screen equally long and the picture moves evenly: the nearest rate that\n"
@@ -253,6 +264,7 @@ static void config_write(const char *path, const Config *c) {
     if (GAME.dots_help) {
         fprintf(f, "%sground_dots=%d\n", GAME.dots_help, c->ground_dots);
         fprintf(f, "; Ground dots in a neat grid (0, default) or scattered at random around it (1)\nground_dots_randomize=%d\n", c->ground_dots_randomize);
+        if (GAME.dots_spacing) fprintf(f, "; The distance between the ground dots in feet, 80 to 2000 (default %d): higher =\n; fewer dots, further apart\nground_dots_spacing=%d\n", GAME.dots_spacing, c->ground_dots_spacing);
         fprintf(f, "; Ground dots on the sea and other water too (1, default), or only on land (0)\nground_dots_sea=%d\n", c->ground_dots_sea);
     }
     fprintf(f, "\n");
@@ -409,6 +421,7 @@ static void config_load(Config *cfg, const char *path) {
             else if (!strcmp(k, "sky_bands")) cfg->sky_bands = atoi(v);
             else if (!strcmp(k, "ground_dots")) cfg->ground_dots = atoi(v);
             else if (!strcmp(k, "ground_dots_randomize")) cfg->ground_dots_randomize = atoi(v);
+            else if (!strcmp(k, "ground_dots_spacing") && GAME.dots_spacing) { int n = atoi(v); cfg->ground_dots_spacing = n <= 0 ? GAME.dots_spacing : n < 80 ? 80 : n > 2000 ? 2000 : n; }
             else if (!strcmp(k, "ground_dots_sea")) cfg->ground_dots_sea = atoi(v);
             else if (!strcmp(k, "shader")) cfg->shader = shader_from_str(v);
             else if (!strcmp(k, "monitor")) cfg->monitor = !SDL_strcasecmp(v, "ega") ? 1 : (!SDL_strcasecmp(v, "vga") ? 0 : -1);
@@ -585,6 +598,7 @@ typedef struct {
     Uint64 status_until;
     int captured;
     float mouse_fx, mouse_fy;
+    int pointing, recapture, point_btn; Uint64 pointer_ms; /* GameInfo.mouse_menu; when the pointer last moved */
     double fps;            /* 3D frames per second, -1 = not in 3D */
     char ini_path[1200];
     int game_joy;          /* game was started with joystick enabled */
@@ -605,6 +619,7 @@ typedef struct {
     int hires_told;        /* "not supported" message shown */
     double refresh;        /* monitor refresh rate (Hz), 0 unknown */
     int pace_n;            /* monitor frames per game frame, 0 = no pacing */
+    int pace_more;         /* of which added because the game cannot keep up (fps_by_clock) */
     double pace_rate;      /* frame rate given to the machine */
     double pace_wall, pace_emu, pace_avg;
     Uint64 refresh_check;
@@ -731,7 +746,7 @@ static void apply_rate(App *a) {
         int n = (int)(a->refresh / a->cfg.frame_rate + 0.5);
         if (n < 1) n = 1;
         double off = fabs(a->refresh / n / a->cfg.frame_rate - 1.0);
-        if (off <= 0.12) a->pace_n = n;   /* 27 on 60 Hz (30) and 30 on 100 Hz (33.3) are 11% off */
+        if (off <= 0.12 || GAME.fps_by_clock) a->pace_n = n;   /* 27 on 60 Hz (30) and 30 on 100 Hz (33.3) are 11% off */
         if (!a->pace_n && a->refresh_told != (int)a->refresh) {
             char msg[128];
             snprintf(msg, sizeof msg, "Frame pacing off: no frame rate near %g fits %.0f Hz", a->cfg.frame_rate, a->refresh);
@@ -739,6 +754,42 @@ static void apply_rate(App *a) {
             a->refresh_told = (int)a->refresh;
         }
     }
+    /* a game that moves by the clock and cannot draw its frames that fast
+     * (a busy sky at the CPU speed set) gets a lower rate that still divides
+     * the refresh rate: every frame stays on the screen equally long, and
+     * the picture moves evenly, if less often. Back up when the frames fit
+     * again with room to spare. */
+    if (GAME.fps_by_clock && a->pace_n) {
+        double w = machine_pace_work(a->m), step = 1e6 / a->refresh;
+        int cur = a->pace_n + a->pace_more, need = w > 0 ? (int)ceil(w * 1.05 / step) : 0;
+        if (need > cur) cur = need;
+        else if (cur > a->pace_n && w > 0 && w * 1.2 <= (cur - 1) * step) cur--;
+        int cap = (int)(a->refresh / 15);
+        if (cap < a->pace_n) cap = a->pace_n;
+        if (cur > cap) cur = cap;
+        if (cur < a->pace_n) cur = a->pace_n;
+        a->pace_more = cur - a->pace_n;
+        a->pace_n = cur;
+    }
+    /* Such a game counts the time in ticks of its own timer (SWOTL: 237 Hz).
+     * At 72 frames per second that is 3.3 ticks per frame: 3, 3 and 4 by
+     * turns, and the world moves by uneven steps (the fields tremble). So
+     * the rate goes to one with a whole number of ticks per frame, with the
+     * timer at most 2% faster or slower to make it fit exactly (60 frames,
+     * 4 ticks at 240 Hz; 48 on 144 Hz, 5 ticks), and the frames are locked
+     * to the ticks. No such rate within two steps: as before, unlocked. */
+    int lock = 0; double scale = 1.0;
+    if (GAME.fps_by_clock && a->pace_n && machine_in_3d(a->m)) {
+        double th = machine_timer_hz(a->m);
+        for (int n = a->pace_n; n <= a->pace_n + 2 && th > 30; n++) {
+            double fps = a->refresh / n;
+            int k = (int)(th / fps + 0.5);
+            if (k < 1) continue;
+            double sc = k * fps / th;
+            if (fabs(sc - 1.0) <= 0.02) { a->pace_n = n; lock = k; scale = sc; break; }
+        }
+    }
+    machine_set_tick_lock(a->m, scale, lock);
     double r = a->pace_n ? a->refresh / a->pace_n : a->cfg.frame_rate;
     if (r != a->pace_rate) { a->pace_rate = r; set_game_rate(a, r); }
 }
@@ -793,7 +844,32 @@ void host_ini_set_file(const char *name, const char *section, const char *key, c
     ini_set(p, section, key, value);
 }
 
+/* GameInfo.mouse_menu: the pointer is free in the menus and as before outside
+ * them; it goes away when it lies still */
+static void point_at(App *a, float mx, float my) {
+    if (a->dst.w <= 0 || a->dst.h <= 0) return;
+    float d = SDL_GetWindowPixelDensity(a->win);
+    double fx = (mx * d - a->dst.x) / a->dst.w, fy = (my * d - a->dst.y) / a->dst.h;
+    int in = fx >= 0 && fx < 1 && fy >= 0 && fy < 1;
+    if (!in) { fx = fx < 0 ? 0 : fx > 0.9999 ? 0.9999 : fx; fy = fy < 0 ? 0 : fy > 0.9999 ? 0.9999 : fy; }
+    GAME.mouse_at(a->m, fx, fy, in ? a->point_btn : 0);
+}
+static void pointer_look(App *a) {
+    if (!GAME.mouse_menu) return;
+    int on = GAME.mouse_menu(a->m);
+    if (on != a->pointing) {
+        a->pointing = on;
+        a->point_btn = 0;
+        if (on) { a->recapture = a->captured; mouse_bits(a, 0, 7, 0); }
+        a->captured = !on && (a->recapture || a->cfg.fullscreen) && (SDL_GetWindowFlags(a->win) & SDL_WINDOW_INPUT_FOCUS);
+        SDL_SetWindowRelativeMouseMode(a->win, a->captured);
+    }
+    if (a->captured) return;
+    if (SDL_GetTicks() > a->pointer_ms + 3000) SDL_HideCursor(); else SDL_ShowCursor();
+}
+
 static void set_capture(App *a, int on) {
+    if (a->pointing) return;
     if (GAME.mouse_absolute) return;   /* the pointer in the window is the game's */
     if (on == a->captured) return;
     a->captured = on;
@@ -1801,12 +1877,16 @@ int main(int argc, char **argv) {
     if (a->gl) crtgl_set_monitor(a->gl, a->monitor_ega);
     if (a->gl && a->cfg.white_point > 0) crtgl_set_white_point(a->gl, (float)a->cfg.white_point);
     a->m->ips = a->cfg.mips;
+    /* a game that moves by the clock gets a lower frame rate when it cannot
+     * keep up, not a faster CPU (apply_rate) */
+    if (GAME.fps_by_clock) a->m->pace_boost = 1.0;
     set_game_rate(a, a->cfg.frame_rate);
     a->pace_rate = a->cfg.frame_rate;
     a->m->post_fx = a->cfg.sky_bands;
     a->m->ground_dots = a->cfg.ground_dots;
     a->m->dots_random = a->cfg.ground_dots_randomize;
     a->m->dots_no_sea = !a->cfg.ground_dots_sea;
+    a->m->dots_spacing = a->cfg.ground_dots_spacing;
     a->m->typ_rate_hz = a->cfg.key_rate;
     a->m->typ_delay_us = a->cfg.key_delay * 1000.0;
     a->frame = calloc(640 * 480, 4);
@@ -1845,7 +1925,7 @@ int main(int argc, char **argv) {
 
     if (GAME.start) GAME.start(a->m, &a->cfg);
     if (a->cfg.fullscreen) set_capture(a, 1);
-    else if (!GAME.mouse_absolute) set_status(a, "Click in the window to use the mouse (Ctrl+F10 releases it)");
+    else if (!GAME.mouse_absolute && !GAME.mouse_menu) set_status(a, "Click in the window to use the mouse (Ctrl+F10 releases it)");
     if (!a->gl && !a->cfg.renderer_sdl && a->cfg.shader != SHADER_NONE)
         set_status(a, "OpenGL 3.3 not available: CRT shader off (see the -gl.log file)");
     Uint64 last = SDL_GetPerformanceCounter();
@@ -1909,7 +1989,7 @@ int main(int argc, char **argv) {
                     break;
                 }
                 if ((sc == SDL_SCANCODE_F11 || sc == SDL_SCANCODE_F12) && (e.key.mod & SDL_KMOD_CTRL)) {
-                    if (down && a->cfg.frame_rate > 0) {
+                    if (down && a->cfg.frame_rate > 0 && !GAME.fps_by_clock) {
                         /* frames are paced: the frame rate is the game speed */
                         if (GAME.fps_step > 0) a->cfg.frame_rate += sc == SDL_SCANCODE_F12 ? GAME.fps_step : -GAME.fps_step;
                         else a->cfg.frame_rate = SDL_round(a->cfg.frame_rate * (sc == SDL_SCANCODE_F12 ? 1.1 : 1 / 1.1));
@@ -1973,7 +2053,7 @@ int main(int argc, char **argv) {
                         ini_set(a->ini_path, "display", "hires", a->cfg.hires ? "4" : "0");
                         a->shader_name = NULL;
                         a->hires_told = 0;
-                        set_status(a, a->cfg.hires ? "High-resolution 3D on (experimental, saved)" : "High-resolution 3D off (saved)");
+                        set_status(a, a->cfg.hires ? "High-resolution 3D on (saved)" : "High-resolution 3D off (saved)");
                         send_key(a, 0x1D, 0);
                     }
                     break;
@@ -1985,7 +2065,7 @@ int main(int argc, char **argv) {
                         a->m->ground_dots = a->cfg.ground_dots;
                         ini_set(a->ini_path, "display", "ground_dots", a->cfg.ground_dots ? "1" : "0");
                         set_status(a, !a->cfg.ground_dots ? "Ground dots off (saved)" :
-                                      a->cfg.hires ? "Ground dots on (saved)" :
+                                      a->cfg.hires || !GAME.view ? "Ground dots on (saved)" :
                                       "Ground dots on (saved; they show in the high-resolution 3D view, Ctrl+F4)");
                         send_key(a, 0x1D, 0);
                     }
@@ -2025,6 +2105,8 @@ int main(int argc, char **argv) {
                 break;
             }
             case SDL_EVENT_MOUSE_MOTION: {
+                a->pointer_ms = SDL_GetTicks();
+                if (a->pointing) { point_at(a, e.motion.x, e.motion.y); break; }
                 if (GAME.mouse_absolute) {
                     /* where the pointer is over the picture is where the game's is */
                     if (a->dst.w <= 0 || a->dst.h <= 0) break;
@@ -2053,6 +2135,13 @@ int main(int argc, char **argv) {
                 mouse_bits(a, 0, 7, 0);
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: {
+                a->pointer_ms = SDL_GetTicks();
+                if (a->pointing) {
+                    int b = e.button.button == SDL_BUTTON_LEFT ? 1 : e.button.button == SDL_BUTTON_RIGHT ? 2 : e.button.button == SDL_BUTTON_MIDDLE ? 4 : 0;
+                    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) a->point_btn |= b; else a->point_btn &= ~b;
+                    point_at(a, e.button.x, e.button.y);
+                    break;
+                }
                 if (!a->captured && !GAME.mouse_absolute) {
                     if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) set_capture(a, 1);
                     break;
@@ -2076,6 +2165,7 @@ int main(int argc, char **argv) {
             }
         }
 
+        pointer_look(a);
         if (GAME.mouse_absolute) {
             /* the game draws its own pointer: hide the system one over the picture */
             float mx, my; SDL_GetMouseState(&mx, &my);
@@ -2101,7 +2191,15 @@ int main(int argc, char **argv) {
         double edt = dt;
         if (a->pace_n) {
             double step = 1.0 / a->refresh;
-            if (dt > 3 * step) { a->pace_wall = a->pace_emu = 0; }   /* a stall: follow the clock */
+            if (dt > 3 * step) {
+                /* a stall: back to the clock at once, with what the emulation
+                 * was ahead or behind. (Forgetting that let the lead of many
+                 * small stalls add up: the game ran at up to 108% and the
+                 * sound that was too much was thrown away, which crackled.) */
+                edt = a->pace_wall + dt - a->pace_emu;
+                if (edt < 0) edt = 0;
+                a->pace_wall = a->pace_emu = 0;
+            }
             else {
                 a->pace_wall += dt;
                 /* whole monitor frames since the last loop: one with vsync, more
@@ -2138,17 +2236,25 @@ int main(int argc, char **argv) {
         }
 
         if (a->audio) {
-            /* Keep roughly 60-200 ms of audio queued. The emulation produces
-             * sound at exactly real-time rate, so a small cushion absorbs
-             * frame-time jitter; it is refilled with silence only after a
-             * real underrun (e.g. after the window was dragged). */
+            /* Keep about 110 ms of audio queued, which absorbs frame-time
+             * jitter. The emulation follows the computer's clock and the
+             * sound card its own, and stalls shift the queue: the sound plays
+             * up to 0.5% faster or slower (not audible) to bring it back.
+             * Silence comes in only after a real underrun (e.g. after the
+             * window was dragged), sound is left out only above 200 ms. */
             const int bytes_per_ms = 44100 * 4 / 1000;
             int queued = SDL_GetAudioStreamQueued(a->audio);
             if (queued < 5 * bytes_per_ms) {
-                static int16_t silence[44100 / 1000 * 60 * 2];
+                static int16_t silence[44100 / 1000 * 100 * 2];
                 SDL_PutAudioStreamData(a->audio, silence, sizeof silence);
                 queued += (int)sizeof silence;
             }
+            static double q_avg = 110;
+            static float ratio = 1.0f;
+            q_avg = q_avg * 0.99 + 0.01 * queued / bytes_per_ms;
+            double adj = (q_avg - 110) * 0.0001;
+            float want = (float)(1.0 + (adj > 0.005 ? 0.005 : adj < -0.005 ? -0.005 : adj));
+            if (fabsf(want - ratio) >= 0.0005f) { ratio = want; SDL_SetAudioStreamFrequencyRatio(a->audio, ratio); }
             int n;
             while ((n = machine_audio_pull(a->m, abuf, 8192)) > 0) {
                 if (queued < 200 * bytes_per_ms) {
