@@ -2,7 +2,7 @@
 
 # Their Finest Hour: The Battle of Britain Enhanced
 
-Version 0.1.30
+Version 0.1.32
 
 In 1989 Lucasfilm Games released **Their Finest Hour: The Battle of Britain**,
 Lawrence Holland's sequel to Battlehawks 1942. You fly for the RAF or the
@@ -13,16 +13,14 @@ campaign.
 TFH-BOB Enhanced lets you play the MS-DOS version of **Their Finest Hour** on a
 modern Windows installation without the need to install DOSBox. You need your
 own copy of the original game files. The original `BOB.EXE` runs unchanged
-inside a small PC emulation layer, shared with Battlehawks 1942 Enhanced and
-made for these games: [ZWZ.DOS.Enhanced.Core](https://github.com/Zwarteziel/ZWZ.DOS.Enhanced.Core).
-SDL3 handles the window, scaling, sound and controllers.
+inside a small PC emulation layer, shared with Battlehawks 1942 Enhanced and a shared core I made for these games. SDL3 handles the window, scaling, sound and controllers.
 
 ## What's enhanced
 
 _Graphics_
 - **Sky bands**: The single-coloured sky gets bands of colour as in SWOTL, light at the horizon and deeper higher up. They follow the game's own horizon in every view and every roll. Three looks, or the original sky.
-- **High-resolution 3D view**: An experimental mode draws the horizon, sea, land, fields, buildings, aircraft, smoke and explosions at up to four times the resolution. The aircraft are the game's own pictures, always taken from its large set (also far away, where the game uses a small one), with smooth edges and smooth movement; `hires_aircraft=0` in the .ini file keeps them as the game draws them, `1` gives them their original square pixels. The cockpit stays as the game draws it. Off by default.
-- **Ground dots**: An addition that is not in the original. Small dark points lie fixed on the ground, which grow and rush past as you get lower, to judge your height when flying low. Only avaiable with the high-resolution view; off by default (press Ctrl+D or set `ground_dots=1` in the .ini file to activate). `ground_dots_spacing` sets the distance between them (120 feet by default, 80 to 2000). 
+- **High-resolution 3D view**: An experimental mode draws the horizon, sea, land, fields, buildings, aircraft, smoke and explosions at up to four times the resolution. The aircraft are the game's own spritee, with smooth edges and smooth movement. Press Ctrl+F4 to switch. Off by default.
+- **Ground dots**: An addition that is not in the original. Small dark points lie fixed on the ground, which grow and rush past as you get lower, to judge your height when flying low. Only avaiable with the high-resolution view; off by default (press Ctrl+D or set `ground_dots=1` in the .ini file to activate). `ground_dots_spacing` sets the distance between them. 
 - **CRT shader**: By default the picture looks like a VGA monitor of the time, with the CRT shaders and colour emulation of DOSBox Staging 0.83. An EGA monitor can be chosen too.
 - **Display**: Window or full screen, with the original 4:3 aspect ratio, and *sharp*, *nearest* or *linear* scaling.
 
