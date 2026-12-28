@@ -44,6 +44,7 @@
 #include "bob.h"
 #include "dots.h"
 #include "sprites.h"
+#include "light.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -60,7 +61,7 @@ uint32_t bob_sky_colour(int mode, double d);   /* game.c: sky band at d pixels a
 #define MAX_POINTS 512
 #define W 0x100
 
-enum { OWN_OTHER = 0, OWN_BG = 1, OWN_POLY = 2, OWN_SPRITE = 0x8000, OWN_LINE = 0xFFF0 };   /* owner: 2 + polygon number, 8000h + picture number */
+enum { OWN_OTHER = 0, OWN_BG = 1, OWN_POLY = 2, OWN_SPRITE = 0x8000, OWN_LINE = 0xFFF0, OWN_SUN = 0xFFF1, OWN_FLAT = 0xFFF2 };   /* owner: 2 + polygon number, 8000h + picture number */
 enum { ID_SKY = 0xFFFF, ID_GROUND = 0xFFFE, ID_NONE = 0xFFFD, ID_SPRITE = 0x8000 /* | colour */ };
 
 typedef struct { float x, y; } V2;
@@ -73,6 +74,7 @@ typedef struct { int32_t x, y; float fx, fy; } Point;           /* a projected o
 typedef struct {
     int ok;
     uint32_t caller;            /* linear address of the caller (05FA:0000) */
+    uint16_t o_sun, o_sun_ret;  /* draws the sun; 0 = not found */
     uint16_t o_world, o_world_ret, o_scale, o_mul, o_angle, o_draw, o_draw_in, o_draw_ret;
     uint16_t v_t1, v_t2;        /* scale by distance / 256 and / 65536 */
     uint16_t v_ptr;             /* far pointer to the table of far pointers */
@@ -88,7 +90,9 @@ typedef struct {
     uint8_t vis[VW_MAX * VH_MAX];       /* 1 = the screen shows this pixel of the 3D view */
     uint8_t buf[VW_MAX / 2 * VH_MAX];   /* the buffer as presented */
     uint16_t own[VW_MAX * VH_MAX];
-    uint32_t nib_rgba[16];
+    uint32_t nib_rgba[16];              /* the game's 16 colours at this hour */
+    uint32_t noon_rgba[16];             /* and at noon: what the light starts from */
+    uint8_t hour, min, sec;
     uint16_t pat[64][2];                /* dither words per colour and row parity */
     uint16_t sky_word; int ground_col, ground_on;
     /* horizon: sky where s * (ay * Y + 120 az) > 0 (Y before the rotation) */
@@ -117,6 +121,8 @@ typedef struct {
     int pend_ok; float pend_x, pend_y; int8_t pend_g;
     /* pictures */
     SprVars sv; SpriteCache *sprites;
+    int flat;                   /* a polygon drawn as one row of pixels (small or far away) is being drawn */
+    int sun_active;             /* the sun is being drawn (1FF1:00BE) */
     int spr_active;             /* a picture is being drawn that is drawn again */
     Point pts[MAX_POINTS]; int npts;
     int pt_ok; float pt_x, pt_y;
@@ -169,6 +175,9 @@ static const uint16_t sig_proj[] = {0x55, 0x8B, 0xEC, 0x57, 0x56, 0x8B, 0x5E, 0x
     0x0B, 0xC0, 0x79, 0x07, 0xF7, 0xD8, 0xF7, 0xDB, 0x1D, 0x00, 0x00, 0x8B, 0x56, 0x0A};
 static const uint16_t sig_cam[] = {0x2B, 0x1E, W, W, 0x1B, 0x06, W, W, 0xA3, W, W, 0x79, 0x07, 0xF7, 0xD8, 0xF7, 0xDB,
     0x1D, 0x00, 0x00, 0x89, 0x1E};
+/* the clock: seconds, minutes, hours (inc; cmp 60; reset) */
+static const uint16_t sig_clock[] = {0xFE, 0x06, W, W, 0x80, 0x3E, W, W, 0x3C, 0x72, W, 0xC6, 0x06, W, W, 0x00,
+    0xFE, 0x06, W, W, 0x80, 0x3E, W, W, 0x3C, 0x72, W, 0xC6, 0x06, W, W, 0x00, 0xFE, 0x06, W, W, 0x80, 0x3E, W, W, 0x18};
 static const uint16_t sig_bg[] = {0x55, 0x8B, 0xEC, 0x1E, 0x56, 0x57, 0xA1, W, W, 0xD1, 0xE0, 0xD1, 0xE0, 0xA3, W, W,
     0xFC, 0xA1, W, W, 0xA3, W, W, 0xA1, W, W, 0xA3, W, W, 0x8B, 0x46, 0x06, 0xBF};
 
@@ -224,6 +233,9 @@ static int find_at(BobVars *v, Machine *m, long a) {
     OPND(b, G + 0x111, v->v_gon, 0xF7, 0x06);
     OPND(b, G + 0x4B2, v->v_sky, 0x3B, 0x06);
     OPND(b, G + 0x5C1, v->v_pat, 0x8B, 0x87);
+    v->v_hour = v->v_min = v->v_sec = 0;
+    long k = find(m, 0x500, 0xA0000, sig_clock, sizeof sig_clock / 2);
+    if (k >= 0) { v->v_sec = rd16(m, (uint32_t)k + 2); v->v_min = rd16(m, (uint32_t)k + 18); v->v_hour = rd16(m, (uint32_t)k + 34); }
     /* the present routine (found by the profile's scan: cpu.watch_lin) */
     uint32_t w = m->cpu.watch_lin;
     if (!w || w < b || w >= b + 0x10000) return 0;
@@ -277,6 +289,8 @@ static int find_sprites(Hires *h, Machine *m) {
         if ((uint16_t)(v->o_world_ret + rd16(m, b + (uint16_t)(v->o_world_ret - 2))) != bv->o_p) return 0;
         OPND(b, v->o_world + 0x0A, cam, 0x2B, 0x1E);
         if (cam != bv->v_cam[0]) return 0;
+        v->o_sun = (uint16_t)(v->o_angle - 0xF5); v->o_sun_ret = (uint16_t)(v->o_angle - 1);
+        if (m->mem[b + v->o_sun] != 0x55 || m->mem[b + v->o_sun_ret] != 0xCB) v->o_sun = v->o_sun_ret = 0;
         OPND(b, v->o_scale + 0x1B, v->v_t1, 0x8A, 0x8F);
         OPND(b, v->o_scale + 0x36, v->v_t2, 0x8A, 0x8F);
         OPND(b, v->o_angle + 0x1D, v->v_col, 0x89, 0x84);
@@ -300,7 +314,7 @@ static int find_all(Hires *h, Machine *m) {
     memset(h->bpmap, 0, sizeof h->bpmap);
     const uint16_t bps[] = {h->bv.o_proj, h->bv.o_proj_ret, h->bv.o_clip, h->bv.o_poly, h->bv.o_poly_ret, h->bv.o_bg, h->bv.o_line, h->bv.o_line_ret};
     for (size_t i = 0; i < sizeof bps / sizeof bps[0]; i++) h->bpmap[bps[i] >> 3] |= (uint8_t)(1 << (bps[i] & 7));
-    const uint16_t sps[] = {h->sv.o_world, h->sv.o_world_ret, h->sv.o_scale, h->sv.o_mul, h->sv.o_angle, h->sv.o_draw_in, h->sv.o_draw_ret};
+    const uint16_t sps[] = {h->sv.o_sun, h->sv.o_sun_ret, h->sv.o_world, h->sv.o_world_ret, h->sv.o_scale, h->sv.o_mul, h->sv.o_angle, h->sv.o_draw_in, h->sv.o_draw_ret};
     if (h->sv.ok)
         for (size_t i = 0; i < sizeof sps / sizeof sps[0]; i++) h->bpmap[sps[i] >> 3] |= (uint8_t)(1 << (sps[i] & 7));
     return 1;
@@ -630,7 +644,8 @@ static void on_poly(Hires *h, Machine *m, CPU *c) {
     uint16_t list = rd16(m, sp + 4), col = rd16(m, sp + 6), fl = rd16(m, sp + 8);
     Frame *f = h->cur;
     h->active = -1;
-    if ((fl & 15) == 15 || f->np >= MAX_POLYS) { h->pre_ok = 0; return; }
+    h->flat = (fl & 15) == 15;
+    if (h->flat || f->np >= MAX_POLYS) { h->pre_ok = 0; return; }
     Poly p = {0, 0, (uint8_t)(col & 63), 0, 0};
     if (h->pre_ok && h->pre_list == list) { p.first = h->pre_first; p.n = (uint16_t)h->pre_n; p.gnd = (uint8_t)h->pre_gnd; }
     else {
@@ -662,13 +677,15 @@ static void hires_breakpoint(void *v, Machine *m, CPU *c) {
     else if (ip == h->bv.o_proj_ret) on_proj_ret(h, m, c);
     else if (ip == h->bv.o_clip) on_clip(h, m, c);
     else if (ip == h->bv.o_poly) on_poly(h, m, c);
-    else if (ip == h->bv.o_poly_ret) h->active = -1;
+    else if (ip == h->bv.o_poly_ret) { h->active = -1; h->flat = 0; }
     else if (ip == h->bv.o_bg) on_bg(h, m, c);
     else if (ip == h->bv.o_line) { h->line_active = 1; h->lines++; }
     else if (ip == h->bv.o_line_ret) h->line_active = 0;
     else if (h->sv.ok) {
         uint32_t sp = ((uint32_t)c->s[SS] << 4) + c->r[SP];
-        if (ip == h->sv.o_world) on_world(h, m, c);
+        if (h->sv.o_sun && ip == h->sv.o_sun) h->sun_active = 1;
+        else if (h->sv.o_sun && ip == h->sv.o_sun_ret) h->sun_active = 0;
+        else if (ip == h->sv.o_world) on_world(h, m, c);
         else if (ip == h->sv.o_world_ret) on_world_ret(h, m, c);
         else if (ip == h->sv.o_scale) h->dist = (uint32_t)rd32(m, sp + 4);
         else if (ip == h->sv.o_mul) { h->mul_v = rd16(m, sp + 4); h->mul_f = rd16(m, sp + 6); }
@@ -720,6 +737,8 @@ static void hires_data_write(void *v, Machine *m, CPU *c, uint32_t a) {
         else if (h->active >= 0 && (uint16_t)(c->ip - h->bv.o_poly) < 0x6A0) tag = (uint16_t)(OWN_POLY + h->active);
         else if ((uint16_t)(c->ip - h->bv.o_bg) < 0x620) tag = OWN_BG;
         else if (h->line_active) tag = OWN_LINE;
+        else if (h->flat) tag = OWN_FLAT;
+        else if (h->sun_active) tag = OWN_SUN;
     }
     for (uint32_t j = i; j <= i + 1 && j < h->len; j++) {
         resolve(h, m, j);
@@ -776,6 +795,10 @@ static void hires_present(void *v, Machine *m, CPU *c) {
         uint16_t sel = rd16(m, h->bv.base + h->bv.v_ctab);
         for (int i = 0; i < 16; i++)
             f->nib_rgba[i] = m->palette_rgba[m->mem[h->bv.base + (uint16_t)(h->bv.v_ctab2 + sel + i)] & m->dac_mask];
+        for (int i = 0; i < 16; i++)   /* set 6 of the twelve is noon */
+            f->noon_rgba[i] = m->palette_rgba[m->mem[h->bv.base + (uint16_t)(h->bv.v_ctab2 + 6 * 16 + i)] & m->dac_mask];
+        if (h->bv.v_hour) { f->hour = m->mem[d + h->bv.v_hour]; f->min = m->mem[d + h->bv.v_min]; f->sec = m->mem[d + h->bv.v_sec]; }
+        else f->hour = 99;
         f->sky_word = rd16(m, d + h->bv.v_sky);
         f->ground_col = rd16(m, d + h->bv.v_gcol) & 63;
         f->ground_on = rd16(m, d + h->bv.v_gon) != 0;
@@ -823,7 +846,7 @@ reset:
     f->np = 0; f->nv = 0; f->ns = 0; f->ok = 0;
     for (int i = 0; i < 64; i++) { f->pat[i][0] = rd16(m, d + (uint16_t)(h->bv.v_pat + i * 4)); f->pat[i][1] = rd16(m, d + (uint16_t)(h->bv.v_pat + i * 4 + 2)); }
     h->hz_ok = 0; h->cam_ok = 0; h->active = -1; h->pre_ok = 0; h->line_active = 0;
-    h->spr_active = 0; h->npts = 0;
+    h->spr_active = 0; h->sun_active = 0; h->flat = 0; h->npts = 0;
     h->gen++;
     if (!h->gen) h->gen = 1;
 }
@@ -878,7 +901,30 @@ static int is_water(const Frame *f, int col) {
 /* ground dots (pc/dots.h): points on the ground, projected as the game
  * projects its own corners, drawn where the hires map has bare ground or a
  * polygon lying on the ground */
-typedef struct { const Frame *f; int n; uint32_t *px; int stride, w, h; const uint8_t *mask; float dark; } DotCtx;
+#define DOT_SOFT 0.42f   /* how much darker than the ground */
+typedef struct { const Frame *f; int n; uint32_t *px; int stride, w, h; const uint8_t *mask; float dark; int light; } DotCtx;
+/* a dot in the light of the hour (time_of_day=1): weaker, with a soft edge,
+ * and paler in the haze, like the ground it lies on. As visible for its size
+ * as dots_disc: a dot smaller than a pixel is a weaker pixel */
+static void dot_soft(const DotCtx *d, float x, float y, float r, float a) {
+    if (r < 0.9f) { a *= r > 0.45f ? sqrtf(r / 0.9f) : 0.7f; r = 0.9f; }
+    float out = r * 1.25f + 0.5f, in = r * 0.35f;
+    int x0 = (int)floorf(x - out), x1 = (int)ceilf(x + out), y0 = (int)floorf(y - out), y1 = (int)ceilf(y + out);
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > d->w - 1) x1 = d->w - 1;
+    if (y1 > d->h - 1) y1 = d->h - 1;
+    for (int yy = y0; yy <= y1; yy++)
+        for (int xx = x0; xx <= x1; xx++) {
+            if (!d->mask[yy * d->w + xx]) continue;
+            float dx = xx + 0.5f - x, dy = yy + 0.5f - y, t = (out - sqrtf(dx * dx + dy * dy)) / (out - in);
+            if (t <= 0) continue;
+            if (t > 1) t = 1;
+            float k = 1 - DOT_SOFT * a * t * t * (3 - 2 * t);
+            uint32_t *p = d->px + (size_t)yy * d->stride + xx, c = *p;
+            *p = (c & 0xFF000000u) | (uint32_t)((c >> 16 & 255) * k + .5f) << 16 | (uint32_t)((c >> 8 & 255) * k + .5f) << 8 | (uint32_t)((c & 255) * k + .5f);
+        }
+}
 static void dot_emit(void *v, double wx, double wy, double r, double alpha) {
     DotCtx *d = v; const Frame *f = d->f; const BobCam *cm = &f->cam; const BobProj *p = &f->pj;
     double dx = wx - cm->pos[0], dy = wy - cm->pos[1], dz = -cm->pos[2];
@@ -891,16 +937,50 @@ static void dot_emit(void *v, double wx, double wy, double r, double alpha) {
     float hx = (float)((gx + 0.5) * d->n), hy = (float)((f->R - gy + 0.5) * d->n);
     float rp = (float)(r * 120.0 / cz * d->n);
     if (hx < -8 || hy < -8 || hx > d->w + 8 || hy > d->h + 8) return;
+    if (d->light) {
+        double ray[3] = {dx, dy, dz};
+        dot_soft(d, hx, hy, rp, (float)alpha * light_clear(ray, cm->pos[2] > 0 ? cm->pos[2] : 0));
+        return;
+    }
     dots_disc(d->px, d->stride, d->w, d->h, d->mask, hx, hy, rp, (float)alpha, d->dark);
 }
-static void draw_dots(const Frame *f, int n, int grid, int spacing, uint32_t *px, int stride, int w, int h, const uint8_t *mask) {
+/* the light at one row of corners of the game's pixels (see dot_emit for the
+ * projection, here the other way round) */
+static void light_row(const Frame *f, double y, float *glow, float *haze) {
+    const BobProj *p = &f->pj; const BobCam *cm = &f->cam;
+    double b = (f->R - (y - 0.5) - p->oy + p->c9c) / p->k;
+    for (int x = 0; x <= f->vw; x++) {
+        double a = x - 0.5 - p->ox, X = a * p->C + b * p->S, Y = -a * p->S + b * p->C, d[3];
+        for (int i = 0; i < 3; i++) d[i] = cm->M[0][i] * X + cm->M[1][i] * Y + cm->M[2][i] * 120;
+        light_ray(d, cm->pos[2] > 0 ? cm->pos[2] : 0, glow + x, haze + x);
+    }
+}
+#define SUN_R 12.f   /* the size of the game's sun, in its pixels */
+/* where the sun is in the view, in hires pixels; 0 = behind */
+static int sun_at(const Frame *f, const double *dir, int n, float *hx, float *hy) {
+    const BobProj *p = &f->pj; const BobCam *cm = &f->cam;
+    double q[3];   /* the game has it at 10000 * 65536 inches */
+    for (int i = 0; i < 3; i++) { q[i] = 0; for (int j = 0; j < 3; j++) q[i] += cm->M[i][j] * (dir[j] * 655360000. - cm->pos[j]); }
+    if (q[2] <= 0) return 0;
+    double X = 120.0 * q[0] / q[2], Y = 120.0 * q[1] / q[2];
+    if (fabs(X) > 2000 || fabs(Y) > 2000) return 0;
+    *hx = (float)((X * p->C - Y * p->S + p->ox + 0.5) * n);
+    *hy = (float)((f->R - (p->k * (X * p->S + Y * p->C) - p->c9c + p->oy) + 0.5) * n);
+    return 1;
+}
+static void draw_dots(const Frame *f, int n, int light, int grid, int spacing, uint32_t *px, int stride, int w, int h, const uint8_t *mask) {
     DotsCfg c;
     dots_defaults(&c, 1.0 / 12);   /* the world is in inches */
     if (spacing > 0) c.spacing = spacing * 12.0;
     if (grid) c.jitter = 0;
-    DotCtx d = {f, n, px, stride, w, h, mask, c.dark};
+    DotCtx d = {f, n, px, stride, w, h, mask, c.dark, light};
     dots_ground(&c, f->cam.pos[0], f->cam.pos[1], f->cam.pos[2], dot_emit, &d);
 }
+
+/* the bands of the sky in the light of the hour: upper edges in game pixels
+ * from the horizon, as SWOTL has them */
+static const uint8_t sky_edge[L_BANDS - 1] = {3, 6, 9, 13, 18, 24, 31, 41, 54, 72, 94};
+#define SKY_RGBA 0xFFFFD351u   /* the game's sky at midday */
 
 static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
     Hires *h = v;
@@ -977,17 +1057,84 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
         for (int i = 0; i < f->np; i++) dotok[i] = f->polys[i].gnd && !(m->dots_no_sea && is_water(f, f->polys[i].col));
         dot_ground = !(m->dots_no_sea && f->ground_on && is_water(f, f->ground_col));
     }
+    /* the light of the hour: the cockpit first, then the view below */
+    int light = f->cam_ok && f->hz_ok && light_begin(m, f->hour, f->min, f->sec);
+    static float lg[2][VW_MAX + 1], lz[2][VW_MAX + 1]; int lrow = -1;
+    const uint32_t *lt[L_SLOTS] = {0};
+    float sunx = 0, suny = 0; uint32_t sunc = 0; int sun = 0;
+#define LT(slot, c) (lt[slot] ? lt[slot] : (lt[slot] = light_table(slot, c)))
+    if (light) {
+        double sd[3];
+        sun = light_sun(sd, &sunc) && sun_at(f, sd, n, &sunx, &suny);
+        uint32_t was = 0, is = light_cockpit(0);
+        for (int y = 0; y < 200; y++)
+            for (int x = 0; x < 320; x++) {
+                int col = x - f->x0, r0 = y - f->y0;
+                if (col >= 0 && col < f->vw && r0 >= 0 && r0 < f->vh && f->vis[r0 * f->vw + col]) continue;
+                uint32_t c = h->low[y * 320 + x];
+                if (c != was) { was = c; is = light_cockpit(c); }
+                for (int yy = 0; yy < n; yy++) for (int xx = 0; xx < n; xx++) out[((size_t)y * n + yy) * OW + x * n + xx] = is;
+            }
+    }
+    int day_sky = (f->nib_rgba[pattern_nib(f->sky_word, 0)] & 0xFFFFFF) == (SKY_RGBA & 0xFFFFFF);   /* the bands are for the sky of midday */
     for (int y = 0; y < HH; y++) {
         int row = y / n, sy = f->y0 + row;
         if (sy >= 200) break;
         double grow = (y + 0.5) * gx_k - 0.5;
         uint32_t *dst = out + (size_t)(sy * n + y % n) * OW + f->x0 * n;
         const uint16_t *r = hid + (size_t)y * HW;
+        if (light && row != lrow) {
+            if (lrow < 0) light_row(f, row, lg[1], lz[1]);
+            memcpy(lg[0], lg[1], sizeof lg[0]); memcpy(lz[0], lz[1], sizeof lz[0]);
+            light_row(f, row + 1, lg[1], lz[1]); lrow = row;
+        }
+        float fy = (y % n + 0.5f) * (float)gx_k;
         for (int x = 0; x < HW; x++) {
             int col = x / n, pi = row * f->vw + col;
             if (!f->vis[pi]) continue;
+            if (light) {
+                uint16_t o = f->own[pi], id = r[x];
+                float fx = (x % n + 0.5f) * (float)gx_k;
+                float g0 = lg[0][col] + (lg[1][col] - lg[0][col]) * fy, g1 = lg[0][col + 1] + (lg[1][col + 1] - lg[0][col + 1]) * fy;
+                int g = (int)(g0 + (g1 - g0) * fx + 0.5f), z = 0, slot, use, nib = buf_nib(f, col, row), skyn = pattern_nib(f->sky_word, col);
+                if (o == OWN_SUN && id < ID_SPRITE) o = OWN_BG;
+                int land = 0, air = 0, sky = 0;   /* air: stands in the air, without the haze of the ground behind it */
+                if (o == OWN_FLAT) { use = nib; land = 1; sky = nib == skyn && id == ID_SKY; }
+                else if (o == OWN_OTHER || o == OWN_LINE || id == ID_NONE || (o == OWN_SUN && id == ID_SKY)) { use = nib; air = 1; sky = nib == skyn || o == OWN_SUN; }
+                else if (id >= ID_SPRITE && id < ID_SPRITE + 16) { use = id & 15; air = 1; }
+                else if (id == ID_SKY) { use = skyn; sky = 1; }
+                else if (id == ID_GROUND) { land = 1; use = (o == OWN_BG && nib != skyn) || !(f->ground_on || o >= OWN_SPRITE) ? nib : pattern_nib(f->pat[f->ground_col][row & 1], col); }
+                else { const Poly *p = &f->polys[id]; land = p->gnd; use = o == OWN_POLY + id ? nib : pattern_nib(f->pat[p->col][(row ^ p->par) & 1], col); }
+                if (dots && o != OWN_OTHER && o != OWN_LINE && o != OWN_FLAT && (id == ID_GROUND ? dot_ground : id < f->np && dotok[id])) h->gmask[(size_t)y * HW + x] = 1;
+                if (sky) {
+                    double d = ga * ((x + 0.5) * gx_k - 0.5) + gb * grow + gc;
+                    int band = 0;
+                    while (band < L_BANDS - 1 && d >= sky_edge[band]) band++;
+                    slot = L_SKY + band;
+                    uint32_t c = LT(slot, bob_sky_colour(bands ? bands : 3, band ? sky_edge[band - 1] : 0))[g];
+                    if (sun) {
+                        float ex = x + 0.5f - sunx, ey = y + 0.5f - suny, rs = SUN_R * n, q = ex * ex + ey * ey;
+                        if (q < (rs + 1) * (rs + 1)) {
+                            float a = rs + 0.5f - sqrtf(q);
+                            a = a < 0 ? 0 : a > 1 ? 1 : a;
+                            uint32_t v = 0xFF000000u;
+                            for (int i = 0; i < 24; i += 8) v |= (uint32_t)((c >> i & 255) + ((float)(sunc >> i & 255) - (float)(c >> i & 255)) * a + 0.5f) << i;
+                            c = v;
+                        }
+                    }
+                    dst[x] = c;
+                    continue;
+                }
+                if (!air) {
+                    float z0 = lz[0][col] + (lz[1][col] - lz[0][col]) * fy, z1 = lz[0][col + 1] + (lz[1][col + 1] - lz[0][col + 1]) * fy;
+                    z = (int)(z0 + (z1 - z0) * fx + 0.5f);
+                }
+                slot = (land ? L_LAND : L_THING) + use;
+                dst[x] = LT(slot, f->noon_rgba[use])[z * L_GLOW + g];
+                continue;
+            }
             uint16_t o = f->own[pi];
-            if (o == OWN_OTHER) continue;
+            if (o == OWN_OTHER || o == OWN_SUN || o == OWN_FLAT) continue;
             if (o == OWN_LINE) { if (m->hires_sources) dst[x] = 0xFF00FFFFu; continue; }
             if (o == OWN_BG && !f->hz_ok) continue;
             uint16_t id = r[x];
@@ -998,7 +1145,7 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
             if (id >= ID_SPRITE && id < ID_SPRITE + 16) use = id & 15;
             else if (id == ID_NONE) use = nib;
             else if (id == ID_SKY) {
-                if (bands && f->hz_ok) {
+                if (bands && f->hz_ok && day_sky) {
                     double d = ga * ((x + 0.5) * gx_k - 0.5) + gb * grow + gc;
                     dst[x] = bob_sky_colour(bands, d);
                     continue;
@@ -1020,7 +1167,7 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
             dst[x] = c;
         }
     }
-    if (dots) draw_dots(f, n, !m->dots_random, m->dots_spacing, out + (size_t)f->y0 * n * OW + f->x0 * n, OW, HW, (200 - f->y0) * n < HH ? (200 - f->y0) * n : HH, h->gmask);
+    if (dots) draw_dots(f, n, light, !m->dots_random, m->dots_spacing, out + (size_t)f->y0 * n * OW + f->x0 * n, OW, HW, (200 - f->y0) * n < HH ? (200 - f->y0) * n : HH, h->gmask);
     return 1;
 }
 

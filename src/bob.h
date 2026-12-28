@@ -17,6 +17,8 @@ typedef struct {
     /* world -> camera (the routine at o_cam): camera position, the matrix's
      * magnitudes and their sign words */
     uint16_t v_cam[3], v_mm[8], v_ms[8];
+    /* the clock of the mission (bytes); 0 = not found */
+    uint16_t v_hour, v_min, v_sec;
 } BobVars;
 
 /* 1 = found, 0 = not (yet), -1 = this is not a version we know */

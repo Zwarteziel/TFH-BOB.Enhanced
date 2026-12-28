@@ -2,7 +2,7 @@
 
 # Their Finest Hour: The Battle of Britain Enhanced
 
-Version 0.1.32
+Version 0.1.33
 
 In 1989 Lucasfilm Games released **Their Finest Hour: The Battle of Britain**,
 Lawrence Holland's sequel to Battlehawks 1942. You fly for the RAF or the
@@ -21,6 +21,7 @@ _Graphics_
 - **High-resolution 3D view**: An experimental mode draws the horizon, sea, land, fields, buildings, aircraft, smoke and explosions at up to four times the resolution. The aircraft are the game's own spritee, with smooth edges and smooth movement. Press Ctrl+F4 to switch. Off by default.
 - **Sky bands**: The single-coloured sky gets bands of colour as in SWOTL, light at the horizon and deeper higher up. They follow the game's own horizon in every view and every roll. Three looks, or the original sky.
 - **Ground dots**: An addition that is not in the original. Small dark points lie fixed on the ground, which grow and rush past as you get lower, to judge your height when flying low. Only avaiable with the high-resolution view; off by default (press Ctrl+D or set `ground_dots=1` in the .ini file to activate). `ground_dots_spacing` sets the distance between them. 
+- **Time of day**: The game keeps a clock during a mission and has a sun that moves with it, but with only a few flat colours for the sky. The light can now follow that clock: dawn, day, dusk and night, a glow round the sun and haze in the distance. The ground dots become softer with it. Only with the high-resolution view; off by default (press Ctrl+T or set `time_of_day=1` in the .ini file to activate).
 - **CRT shader**: By default the picture looks like a VGA monitor of the time, with the CRT shaders and colour emulation of DOSBox Staging 0.83. An EGA monitor can be chosen too.
 - **Display**: Window or full screen, with the original 4:3 aspect ratio, and *sharp*, *nearest* or *linear* scaling.
 
@@ -61,6 +62,7 @@ All keys of the original work (see the manual).
 | Ctrl+F1 | EGA / VGA monitor (saved) |
 | Keypad 0 | Look up (in flight; an addition, see above) |
 | Ctrl+D | Ground dots on/off (saved; they show in the high-resolution 3D view) |
+| Ctrl+T | Time of day on/off (saved; it shows in the high-resolution 3D view) |
 | Ctrl+F4 | High-resolution 3D view on/off (experimental, saved) |
 | Ctrl+F6 | CRT shader on/off (saved) |
 | Ctrl+F7 / Ctrl+F8 | Make the stick response less / more curved (saved) |

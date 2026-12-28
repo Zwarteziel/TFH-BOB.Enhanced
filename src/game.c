@@ -15,6 +15,8 @@
 #include "bob.h"
 #include "sprites.h"
 #include "machine.h"
+#include "light.h"
+#include "host.h"
 
 static int look_up = 1;         /* ini look_up: hat up and keypad 0 look up */
 
@@ -34,16 +36,34 @@ static void ini_write(FILE *f, const Config *c) {
         "; Aircraft, smoke and explosions in the high-resolution 3D view (hires): 0 = as\n"
         "; the game draws them, 1 = at the high resolution, 2 = also with smooth edges\n"
         "; (default)\n"
-        "hires_aircraft=%d\n",
-        c->graphics == 1 ? "ega" : "vga", c->detail, look_up, hires_aircraft);
+        "hires_aircraft=%d\n"
+        "; Time of day in the high-resolution 3D view (hires): 1 = the light follows the\n"
+        "; clock of the mission, with dawn, day, dusk and night, a glow round the sun and\n"
+        "; haze in the distance; 0 = the game's own colours for each hour (default).\n"
+        "; Ctrl+T switches it. It only changes what you see\n"
+        "time_of_day=%d\n",
+        c->graphics == 1 ? "ega" : "vga", c->detail, look_up, hires_aircraft, light_mode);
 }
 
 static int ini_read(Config *c, const char *k, const char *v) {
     if (!strcmp(k, "graphics")) { c->graphics = !strcasecmp(v, "ega") ? 1 : 0; return 1; }
     if (!strcmp(k, "detail")) { c->detail = atoi(v); return 1; }
     if (!strcmp(k, "look_up")) { look_up = atoi(v) != 0; return 1; }
+    if (!strcmp(k, "time_of_day")) { light_mode = atoi(v) != 0; return 1; }
     if (!strcmp(k, "hires_aircraft")) { int n = atoi(v); hires_aircraft = n < 0 ? 0 : n > 2 ? 2 : n; return 1; }
     return 0;
+}
+
+/* Ctrl+T: the light follows the clock of the mission, on / off */
+static int key(Machine *m, int sdl, int down, int repeat, int mods) {
+    if (sdl != 23 || !(mods & 0xC0) || (mods & 0x303)) return 0;   /* SDL_SCANCODE_T; SDL_KMOD_CTRL without Shift or Alt */
+    if (!down || repeat) return 1;
+    light_mode = !light_mode;
+    host_ini_set("game", "time_of_day", light_mode ? "1" : "0");
+    host_status(!light_mode ? "Time of day: off (the game's own colours)" :
+                m->hires ? "Time of day: the light follows the clock of the mission" :
+                "Time of day: on, shows in the high-resolution view (Ctrl+F4)");
+    return 1;
 }
 
 static void build_args(const Config *c, int joy, char *out, size_t n) {
@@ -371,6 +391,7 @@ const GameInfo GAME = {
     .frame_shown = frame_shown,
     .look = look,
     .key_filter = key_filter,
+    .key = key,
     .view = &bob_view,
     .view_help = "; Experimental high-resolution 3D view (VGA only; Ctrl+F4 switches it): sky,\n; ground and polygons (land, sea, fields, buildings) are drawn at 2, 3 or 4\n; times the resolution, and so are the aircraft; the cockpit stays as it is.\n; 0 = off\n",
     .post_help = "; Bands of colour in the sky in the flight view (VGA only): 3 = subtle, ending\n; in the game's own sky colour (default), 2 = subtle, as SWOTL draws them,\n; 1 = light to deep blue, 0 = the game's single sky colour\n",
