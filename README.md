@@ -45,6 +45,8 @@ _Gameplay_
 
 - **Correct speed**: The game measures the speed of the PC at start and adjusts everything to it. That measurement is set to the frame rate, so turning, flying and the rate of fire are right at any frame rate.
 
+- **Campaign hours**: The game starts every campaign mission between 10:00 and 17:00. With `campaign_hours=1` in the .ini file that becomes 5:00 to 20:00, so you also fly at first light and at dusk. Off by default.
+
 - **All versions**: Works with version 1.0 (1989), the 1.1 update (1990) and the version in the LucasArts Air Combat Classics bundle (1993).
 
   

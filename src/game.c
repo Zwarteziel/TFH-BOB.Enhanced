@@ -18,6 +18,7 @@
 #include "light.h"
 #include "host.h"
 
+static int campaign_hours;   /* see campaign_hour */
 static int look_up = 1;         /* ini look_up: hat up and keypad 0 look up */
 
 static void defaults(Config *c) { c->graphics = 0; c->detail = 2; c->sky_bands = 3; look_up = 1; }
@@ -41,14 +42,18 @@ static void ini_write(FILE *f, const Config *c) {
         "; clock of the mission, with dawn, day, dusk and night, a glow round the sun and\n"
         "; haze in the distance; 0 = the game's own colours for each hour (default).\n"
         "; Ctrl+T switches it. It only changes what you see\n"
-        "time_of_day=%d\n",
-        c->graphics == 1 ? "ega" : "vga", c->detail, look_up, hires_aircraft, light_mode);
+        "time_of_day=%d\n"
+        "; Hour at which the missions of a campaign start: 0 = as the game draws it, from\n"
+        "; 10 to 17 (default); 1 = from 5 to 20, so also at first light and at dusk\n"
+        "campaign_hours=%d\n",
+        c->graphics == 1 ? "ega" : "vga", c->detail, look_up, hires_aircraft, light_mode, campaign_hours);
 }
 
 static int ini_read(Config *c, const char *k, const char *v) {
     if (!strcmp(k, "graphics")) { c->graphics = !strcasecmp(v, "ega") ? 1 : 0; return 1; }
     if (!strcmp(k, "detail")) { c->detail = atoi(v); return 1; }
     if (!strcmp(k, "look_up")) { look_up = atoi(v) != 0; return 1; }
+    if (!strcmp(k, "campaign_hours")) { campaign_hours = atoi(v) != 0; return 1; }
     if (!strcmp(k, "time_of_day")) { light_mode = atoi(v) != 0; return 1; }
     if (!strcmp(k, "hires_aircraft")) { int n = atoi(v); hires_aircraft = n < 0 ? 0 : n > 2 ? 2 : n; return 1; }
     return 0;
@@ -342,7 +347,29 @@ static void classics_calibration(Machine *m) {
         if (m->mem[a] == 'l' && !memcmp(m->mem + a, ask, sizeof ask - 1)) { m->joy_autocal = 2; return; }
 }
 
+/* The campaign draws the hour of each mission: random number, and al,7; add
+ * al,10; mov [hour],al, so 10 to 17. campaign_hours=1 makes that and al,15;
+ * add al,5: 5 to 20, from first light to dusk. The screen with the date, the
+ * colours and the sun all follow from that hour. */
+static void campaign_hour(Machine *m) {
+    static const uint16_t sig[] = {0x24, W, 0x04, W, 0xA2, W, W, 0x80, 0x3E, W, W, 0x00, 0x74, 0x03, 0xE9};
+    static uint32_t at;
+    size_t n = sizeof sig / 2;
+#define DRAW(c) (((c)[1] == 7 && (c)[3] == 10) || ((c)[1] == 15 && (c)[3] == 5))
+    if (!at || !match(m->mem + at, sig, n) || !DRAW(m->mem + at)) {
+        at = 0;
+        if (!campaign_hours) return;
+        for (uint32_t a = 0x500; a < 0xA0000 - n && !at; a++)
+            if (m->mem[a] == 0x24 && match(m->mem + a, sig, n) && DRAW(m->mem + a)) at = a;
+        if (!at) return;
+    }
+#undef DRAW
+    m->mem[at + 1] = campaign_hours ? 15 : 7;
+    m->mem[at + 3] = campaign_hours ? 5 : 10;
+}
+
 static void scan(Machine *m) {
+    campaign_hour(m);
     classics_calibration(m);
     frame_estimate(m);
     apply_up(m);
