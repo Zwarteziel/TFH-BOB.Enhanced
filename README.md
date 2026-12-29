@@ -1,4 +1,5 @@
-<img width="2560" height="1440" alt="BOB-Enhanced 2026-12-03 20-33-58-38" src="https://github.com/user-attachments/assets/acca56c2-c97a-4a58-a55c-6cb543702bbd" />
+<img width="2560" height="1440" alt="bob-ju88-escort" src="https://github.com/user-attachments/assets/f9227da9-ee68-44ed-95a1-d2f18b837858" />
+
 
 # Their Finest Hour: The Battle of Britain Enhanced
 
@@ -18,29 +19,53 @@ inside a small PC emulation layer, shared with Battlehawks 1942 Enhanced and a s
 ## What's enhanced
 
 _Graphics_
-- **High-resolution 3D view**: An experimental mode draws the horizon, sea, land, fields, buildings, aircraft, smoke and explosions at up to four times the resolution. The aircraft are the game's own spritee, with smooth edges and smooth movement. Press Ctrl+F4 to switch. Off by default.
-- **Sky bands**: The single-coloured sky gets bands of colour as in SWOTL, light at the horizon and deeper higher up. They follow the game's own horizon in every view and every roll. Three looks, or the original sky.
-- **Ground dots**: An addition that is not in the original. Small dark points lie fixed on the ground, which grow and rush past as you get lower, to judge your height when flying low. Only avaiable with the high-resolution view; off by default (press Ctrl+D or set `ground_dots=1` in the .ini file to activate). `ground_dots_spacing` sets the distance between them. 
-- **Time of day**: The game keeps a clock during a mission and has a sun that moves with it, but with only a few flat colours for the sky. The light can now follow that clock: dawn, day, dusk and night, a glow round the sun and haze in the distance. The ground dots become softer with it. Only with the high-resolution view; off by default (press Ctrl+T or set `time_of_day=1` in the .ini file to activate).
+- **High-resolution 3D view**: An experimental mode draws the horizon, sea, land, fields, buildings, aircraft, smoke and explosions at up to four times the resolution. The aircraft have smooth edges. (Off by default. Press Ctrl+F4 to switch)
+
+- **Sky bands**: The single-coloured sky of the original has an option tho gets bands of colour.
+
+- **Ground dots**: Small dots on the ground grow and rush past as you get lower, to help judge your height. Only avaiable with the high-resolution view. (Off by default. Press Ctrl+D or set `ground_dots=1` in the .ini) 
+
+- **Time of day**: Additional light effects that reflect the time of the mission clock. (Off by default. Press Ctrl+T or set `time_of_day=1` in the .ini).
+
 - **CRT shader**: By default the picture looks like a VGA monitor of the time, with the CRT shaders and colour emulation of DOSBox Staging 0.83. An EGA monitor can be chosen too.
+
 - **Display**: Window or full screen, with the original 4:3 aspect ratio, and *sharp*, *nearest* or *linear* scaling.
+
+  
+<br />
 
 _Sound_
 - **AdLib music and sound effects** The game's AdLib sound is emulated with Nuked-OPL3.
 
+  
+<br /> 
+
 _Gameplay_
 - **Steady frame rate**: The flight view runs at a steady 30 frames per second, so the game no longer slows down when many planes and bullets are on screen.
+
 - **Correct speed**: The game measures the speed of the PC at start and adjusts everything to it. That measurement is set to the frame rate, so turning, flying and the rate of fire are right at any frame rate.
+
 - **All versions**: Works with version 1.0 (1989), the 1.1 update (1990) and the version in the LucasArts Air Combat Classics bundle (1993).
+
+  
+<br />
 
 _Controls_
 - **Gamepad and flight sticks**: Play with a modern controller or a traditional joystick, also through a USB gameport adapter. The game's joystick question and calibration are answered for you.
-- **Keyboard flying**: The arrow keys drive a smooth virtual joystick while you fly. `keyboard_flight=classic` gives the game's own keyboard control.
+
+- **Keyboard flying**: The arrow keys drive a smooth virtual joystick while you fly. `keyboard_flight=classic` restores original controls.
+
 - **Look around**: The right stick or the hat of a flight stick switches between the cockpit views.
-- **Look up**: the game has no up view, only down. Pushing the hat or right stick up, or pressing keypad 0, now looks up with the game's own camera. The cockpit stays the one of the down view, though its panel says UP instead of DOWN. A gamepad or flight stick button can be given the up view (`KP0`) or the down view (`KP5`) in the ini file, like any other key. `look_up=0` in the ini file gives the old behaviour (hat up looks down).
+
+- **Look up**: By default, the game has no "up" view. Pushing the hat or right stick up or pressing keypad 0 now looks up. You can assign the up or down view to the buttons (`KP0`) or (`KP5`) in the ini file. `look_up=0` restores the old behaviour.
+
 - **Menus**: The stick moves the mouse pointer in the menus.
 
+<br /> 
+
 All these changes can be turned on or off in the ini file or with hotkeys.
+
+<br />
 
 ## Installation
 
@@ -50,6 +75,8 @@ All these changes can be turned on or off in the ini file or with hotkeys.
 
 On first start the program writes `bob-enhanced.ini` next to the exe. All
 settings are in that file, each with a short explanation.
+
+<br />
 
 ## Keys added by BOB Enhanced
 
@@ -69,6 +96,8 @@ All keys of the original work (see the manual).
 | Ctrl+F9 | Show speed, frame rate and CPU speed in the picture |
 | Ctrl+F10 | Release or capture the mouse |
 | Ctrl+F11 / Ctrl+F12 | Lower / raise the frame rate in flight (saved) |
+
+<br />
 
 ## Building from source
 
