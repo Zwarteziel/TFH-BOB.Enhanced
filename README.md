@@ -3,7 +3,7 @@
 
 # Their Finest Hour: The Battle of Britain Enhanced
 
-Version 0.1.33
+Version 0.1.34
 
 In 1989 Lucasfilm Games released **Their Finest Hour: The Battle of Britain**,
 Lawrence Holland's sequel to Battlehawks 1942. You fly for the RAF or the
@@ -41,7 +41,7 @@ _Sound_
 <br /> 
 
 _Gameplay_
-- **Steady frame rate**: The flight view runs at a steady 30 frames per second, so the game no longer slows down when many planes and bullets are on screen.
+- **Steady frame rate**: The flight view runs at a steady 30 frames per second, so the game no longer slows down when many planes and bullets are on screen. With `frame_pacing=on` (the default) every frame stays on the screen equally long.
 
 - **Correct speed**: The game measures the speed of the PC at start and adjusts everything to it. That measurement is set to the frame rate, so turning, flying and the rate of fire are right at any frame rate.
 
