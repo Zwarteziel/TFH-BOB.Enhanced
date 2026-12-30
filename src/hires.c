@@ -91,6 +91,7 @@ typedef struct {
     uint8_t buf[VW_MAX / 2 * VH_MAX];   /* the buffer as presented */
     uint16_t own[VW_MAX * VH_MAX];
     uint32_t nib_rgba[16];              /* the game's 16 colours at this hour */
+    uint8_t nib_col[16];                /* their numbers in the palette */
     uint32_t noon_rgba[16];             /* and at noon: what the light starts from */
     uint8_t hour, min, sec;
     uint16_t pat[64][2];                /* dither words per colour and row parity */
@@ -797,7 +798,7 @@ static void hires_present(void *v, Machine *m, CPU *c) {
         memcpy(f->buf, m->mem + nb, size);
         uint16_t sel = rd16(m, h->bv.base + h->bv.v_ctab);
         for (int i = 0; i < 16; i++)
-            f->nib_rgba[i] = m->palette_rgba[m->mem[h->bv.base + (uint16_t)(h->bv.v_ctab2 + sel + i)] & m->dac_mask];
+            f->nib_rgba[i] = m->palette_rgba[(f->nib_col[i] = m->mem[h->bv.base + (uint16_t)(h->bv.v_ctab2 + sel + i)]) & m->dac_mask];
         for (int i = 0; i < 16; i++)   /* set 6 of the twelve is noon */
             f->noon_rgba[i] = m->palette_rgba[m->mem[h->bv.base + (uint16_t)(h->bv.v_ctab2 + 6 * 16 + i)] & m->dac_mask];
         if (h->bv.v_hour) { f->hour = m->mem[d + h->bv.v_hour]; f->min = m->mem[d + h->bv.v_min]; f->sec = m->mem[d + h->bv.v_sec]; }
@@ -992,18 +993,24 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
     int w, hh;
     if (!machine_render(m, h->low, &w, &hh) || w != 320 || hh != 200) return 0;
     int OW = 320 * n;
-    /* does the screen still show this frame? (not, for example, when the
-     * map has just been opened: the game keeps the 3D view in memory) */
-    int bad = 0, tot = 0;
+    /* does the screen still show this frame, or the next one that is being
+     * copied over it? Not when the map has just been opened or the mission
+     * has ended: the game keeps the 3D view in memory. Every pixel counts, the
+     * sky too: looking up there is nothing else, and the sky then stayed in
+     * the windows of a cockpit that had gone. And the colours must be those of
+     * the frame: the game makes them black before another screen comes */
+    const Frame *nx = h->pend_fr->ok && h->pend_fr->vw == f->vw && h->pend_fr->vh == f->vh && h->pend_fr->x0 == f->x0 && h->pend_fr->y0 == f->y0 ? h->pend_fr : f;
+    const uint8_t *vram = m->mem + 0xA0000;
+    int bad = 0, tot = 0; uint8_t dim[16];
+    for (int i = 0; i < 16; i++) dim[i] = ((m->palette_rgba[f->nib_col[i] & m->dac_mask] ^ f->nib_rgba[i]) & 0xFFFFFF) != 0;
     for (int row = 0; row < f->vh && f->y0 + row < 200; row += 3)
         for (int col = row % 5; col < f->vw; col += 5) {
             if (!f->vis[row * f->vw + col]) continue;
-            int nib = buf_nib(f, col, row);
-            if (nib == pattern_nib(f->sky_word, col)) continue;   /* the sky bands change those */
+            int nib = buf_nib(f, col, row); uint8_t v = vram[(f->y0 + row) * 320 + f->x0 + col];
             tot++;
-            bad += ((h->low[(f->y0 + row) * 320 + f->x0 + col] ^ f->nib_rgba[nib]) & 0xFFFFFF) != 0;
+            bad += dim[nib] || (v != f->nib_col[nib] && v != nx->nib_col[buf_nib(nx, col, row)]);
         }
-    int plain = tot > 50 && bad * 10 > tot;   /* only enlarged */
+    int plain = tot > 0 && bad * 10 > tot;   /* only enlarged */
     /* The app asks for the picture at every refresh of the monitor, several
      * times per frame of the game: only the rows where something changed are
      * drawn again (hires_keep: the picture is still in out). */
