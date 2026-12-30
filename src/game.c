@@ -255,10 +255,11 @@ static void apply_up(Machine *m) {
 }
 
 /* The panel's view label: DOWN (white letters, 5 rows, on black) becomes
- * UP while the down view looks up. Only where the game's own DOWN is on
- * the screen (VGA), so nothing else is ever drawn over. */
-#define LBL_X 149
-#define LBL_Y 108
+ * UP while the down view looks up. Its place differs per aircraft (above the
+ * artificial horizon, on the window frame, in the middle of the panel), so it
+ * is looked for on the screen. Only where the game's own DOWN is on the
+ * screen (VGA), so nothing else is ever drawn over. */
+static int lbl_at = 108 * 320 + 149;   /* where it was last; first that of the Spitfire and Hurricane */
 static const char *const lbl_down[5] = {
     "111000110010001010010", "100101001010001011010", "100101001010101011110",
     "100101001001010010110", "111000110001010010010" };
@@ -266,17 +267,24 @@ static const char *const lbl_up[5] = {
     "100101110", "100101001", "100101110", "100101000", "011001000" };
 static void label_put(uint8_t *v, const char *const *pat, int w, int dx) {
     for (int r = 0; r < 5; r++) {
-        for (int x = 0; x < 21; x++) v[(LBL_Y + r) * 320 + LBL_X + x] = 0;
-        for (int x = 0; x < w; x++) if (pat[r][x] == '1') v[(LBL_Y + r) * 320 + LBL_X + dx + x] = 15;
+        for (int x = 0; x < 21; x++) v[lbl_at + r * 320 + x] = 0;
+        for (int x = 0; x < w; x++) if (pat[r][x] == '1') v[lbl_at + r * 320 + dx + x] = 15;
     }
 }
-static int label_is(const uint8_t *v, const char *const *pat, int w, int dx) {
+static int label_is(const uint8_t *v, int at, const char *const *pat, int w, int dx) {
     for (int r = 0; r < 5; r++)
         for (int x = 0; x < 21; x++) {
             int on = x >= dx && x < dx + w && pat[r][x - dx] == '1';
-            if (v[(LBL_Y + r) * 320 + LBL_X + x] != (on ? 15 : 0)) return 0;
+            if (v[at + r * 320 + x] != (on ? 15 : 0)) return 0;
         }
     return 1;
+}
+static int label_find(const uint8_t *v) {
+    if (label_is(v, lbl_at, lbl_down, 20, 0)) return 1;
+    for (int y = 0; y <= 200 - 5; y++)
+        for (int x = 0; x <= 320 - 21; x++)
+            if (v[y * 320 + x] == 15 && label_is(v, y * 320 + x, lbl_down, 20, 0)) { lbl_at = y * 320 + x; return 1; }
+    return 0;
 }
 /* the game draws the label only when the view changes: put back DOWN when
  * the down view looks down again */
@@ -284,8 +292,8 @@ static void label_up(Machine *m) {
     if (m->vmode != 0x13) return;
     uint8_t *v = m->mem + 0xA0000;
     int up = (up_view || leaving) && look_up;
-    if (up && label_is(v, lbl_down, 20, 0)) label_put(v, lbl_up, 9, 5);
-    else if (!up && label_is(v, lbl_up, 9, 5)) label_put(v, lbl_down, 20, 0);
+    if (up && !label_is(v, lbl_at, lbl_up, 9, 5) && label_find(v)) label_put(v, lbl_up, 9, 5);
+    else if (!up && label_is(v, lbl_at, lbl_up, 9, 5)) label_put(v, lbl_down, 20, 0);
 }
 
 /* The view the game shows now (0 = ahead, 1-5; 5 = down), -1 = not known. */
