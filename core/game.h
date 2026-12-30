@@ -73,6 +73,12 @@ typedef struct GameInfo {
      * 0 = the core default (40). The 1988/1989 games run per frame, so their
      * speed follows the CPU speed: they get the speed of their machines. */
     double default_mips;
+    /* a changed default: an ini file written by a version before mips_since
+     * ("0.2.32") that still has mips=mips_before (the old default) gets
+     * default_mips, once. Any other value is the player's own and stays.
+     * NULL = none */
+    double mips_before;
+    const char *mips_since;
     /* default frame_rate=: frames per second held in the 3D view (the CPU
      * runs up to 3x faster in heavy scenes and waits in light ones), so a
      * game that runs per frame keeps its speed when the screen gets busy;
@@ -84,6 +90,12 @@ typedef struct GameInfo {
      * (not only one within 12% of frame_rate), and Ctrl+F11/F12 keep
      * adjusting the CPU speed */
     int fps_by_clock;
+    /* 1 = also a game that runs per frame gets its frames on the screen at
+     * even refreshes (with frame_pacing=on): a frame that took a little longer
+     * than the others does not shift by a refresh. The frame rate stays the
+     * same; a frame may be shown up to one refresh later. Games with
+     * fps_by_clock always have this */
+    int even_frames;
     /* 1 = the game waits for the vertical retrace once per frame (as many
      * action games do): frame_rate then sets the emulated monitor's refresh
      * rate instead of holding the frame-present routine, and the CPU sleeps
@@ -210,6 +222,9 @@ typedef struct GameInfo {
      * profile sets (e.g. from scan once it found the routine); it may change
      * registers and ip. NULL = no address hooks (no cost). */
     void (*addr_hook)(struct Machine *m, int k);
+    /* the game ran into F1 E0..F1 EF, an instruction the profile has put into
+     * its code (n = 0..15): unlike an address hook it costs nothing elsewhere */
+    void (*trap)(struct Machine *m, int n);
     /* sound: audio_tick runs once per millisecond of generated sound, in
      * step with it (e.g. sound effects made of FM notes, written with
      * machine_opl_write); speaker_to_opl replaces the core's way of playing

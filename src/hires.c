@@ -142,6 +142,9 @@ typedef struct {
     uint64_t hid_serial; int hid_n;    /* frame and factor the map was drawn for */
     double hz[3];                      /* its horizon (ga, gb, gc) */
     uint64_t frames, hits, misses, polys;
+    /* what the picture in the app's buffer was made from (Machine.hires_keep) */
+    struct Look { uint32_t *out; uint64_t serial; int n, plain, light, bands, sources, dots, random, spacing, no_sea; } look;
+    uint32_t made[320 * 200]; uint8_t made_hour, made_min, made_sec;
 } Hires;
 
 /* where the middle of a picture's middle pixel lies in the game's pixel */
@@ -989,11 +992,6 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
     int w, hh;
     if (!machine_render(m, h->low, &w, &hh) || w != 320 || hh != 200) return 0;
     int OW = 320 * n;
-    for (int y = 0; y < 200 * n; y++) {
-        const uint32_t *src = h->low + (y / n) * 320;
-        uint32_t *dst = out + (size_t)y * OW;
-        for (int x = 0; x < OW; x++) dst[x] = src[x / n];
-    }
     /* does the screen still show this frame? (not, for example, when the
      * map has just been opened: the game keeps the 3D view in memory) */
     int bad = 0, tot = 0;
@@ -1005,7 +1003,54 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
             tot++;
             bad += ((h->low[(f->y0 + row) * 320 + f->x0 + col] ^ f->nib_rgba[nib]) & 0xFFFFFF) != 0;
         }
-    if (tot > 50 && bad * 10 > tot) return 1;   /* only enlarged */
+    int plain = tot > 50 && bad * 10 > tot;   /* only enlarged */
+    /* The app asks for the picture at every refresh of the monitor, several
+     * times per frame of the game: only the rows where something changed are
+     * drawn again (hires_keep: the picture is still in out). */
+    uint8_t todo[200];
+    {
+        struct Look l; memset(&l, 0, sizeof l);
+        l.out = out; l.serial = f->serial; l.n = n; l.plain = plain; l.light = light_mode; l.bands = m->post_fx; l.sources = m->hires_sources;
+        l.dots = m->ground_dots; l.random = m->dots_random; l.spacing = m->dots_spacing; l.no_sea = m->dots_no_sea;
+        struct Look o = h->look; o.serial = l.serial;
+        int all = !m->hires_keep || memcmp(&l, &o, sizeof l) != 0;
+        int view = f->serial != h->look.serial, rows = 0;
+        /* the cockpit's light changes with the clock, and the game's colours with the hour */
+        if (view && (f->hour != h->made_hour || f->min != h->made_min || f->sec != h->made_sec)) all |= light_mode;
+        for (int y = 0; y < 200; y++) {
+            int in = y >= f->y0 && y < f->y0 + f->vh;
+            todo[y] = all || (view && in) || memcmp(h->made + y * 320, h->low + y * 320, 320 * 4);
+            if (todo[y] && in) view = 1;
+            rows += todo[y];
+        }
+        if (!rows) return 1;
+        /* the ground dots lie over the finished view: then all of it */
+        if (view && !plain) for (int y = f->y0; y < f->y0 + f->vh && y < 200; y++) todo[y] = 1;
+        h->look = l; h->made_hour = f->hour; h->made_min = f->min; h->made_sec = f->sec;
+        memcpy(h->made, h->low, sizeof h->made);
+    }
+    int light = !plain && f->cam_ok && f->hz_ok && light_begin(m, f->hour, f->min, f->sec);
+    /* the screen enlarged; in the light of the hour what is not the 3D view
+     * (the cockpit) gets its own light */
+    uint32_t was = 0, is = light ? light_cockpit(0) : 0;
+    for (int y = 0; y < 200; y++) {
+        if (!todo[y]) continue;
+        const uint32_t *src = h->low + y * 320;
+        uint32_t *dst = out + (size_t)y * n * OW;
+        int r0 = y - f->y0;
+        const uint8_t *vis = light && r0 >= 0 && r0 < f->vh ? f->vis + r0 * f->vw : NULL;
+        for (int x = 0; x < 320; x++) {
+            uint32_t c = src[x];
+            if (light && !(vis && x >= f->x0 && x < f->x0 + f->vw && vis[x - f->x0])) {
+                if (c != was) { was = c; is = light_cockpit(c); }
+                c = is;
+            }
+            for (int xx = 0; xx < n; xx++) *dst++ = c;
+        }
+        for (int yy = 1; yy < n; yy++) memcpy(out + ((size_t)y * n + yy) * OW, out + (size_t)y * n * OW, (size_t)OW * 4);
+    }
+    if (plain) return 1;
+    if (f->y0 >= 200 || !todo[f->y0]) return 1;   /* only the cockpit changed */
     int HW = f->vw * n, HH = f->vh * n;
     size_t need = (size_t)HW * HH;
     if (need > h->hid_size) { free(h->hid); h->hid = malloc(need * 2); h->hid_size = h->hid ? need : 0; if (!h->hid) return 0; }
@@ -1023,10 +1068,14 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
     for (int y = 0; fresh && y < HH; y++) {
         double row = (y + 0.5) * gx_k - 0.5;
         uint16_t *r = hid + (size_t)y * HW;
-        for (int x = 0; x < HW; x++) {
-            double col = (x + 0.5) * gx_k - 0.5;
-            r[x] = !f->hz_ok ? ID_NONE : (ga * col + gb * row + gc > 0 ? ID_SKY : ID_GROUND);
-        }
+#define SKY_AT(x) (ga * (((x) + 0.5) * gx_k - 0.5) + gb * row + gc > 0)
+        /* one row crosses the horizon at most once: find where */
+        int first = f->hz_ok && SKY_AT(0), lo = 0, hi = HW;   /* lo: as the first pixel, hi: not (or the end) */
+        if (f->hz_ok && SKY_AT(HW - 1) != first) { hi = HW - 1; while (hi - lo > 1) { int mid = (lo + hi) / 2; if (SKY_AT(mid) == first) lo = mid; else hi = mid; } }
+#undef SKY_AT
+        uint16_t a = !f->hz_ok ? ID_NONE : first ? ID_SKY : ID_GROUND, b = first ? ID_GROUND : ID_SKY;
+        for (int x = 0; x < hi; x++) r[x] = a;
+        for (int x = hi; x < HW; x++) r[x] = b;
     }
     /* polygons in the order drawn */
     V2 tv[64];
@@ -1057,8 +1106,7 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
         for (int i = 0; i < f->np; i++) dotok[i] = f->polys[i].gnd && !(m->dots_no_sea && is_water(f, f->polys[i].col));
         dot_ground = !(m->dots_no_sea && f->ground_on && is_water(f, f->ground_col));
     }
-    /* the light of the hour: the cockpit first, then the view below */
-    int light = f->cam_ok && f->hz_ok && light_begin(m, f->hour, f->min, f->sec);
+    /* the light of the hour on the view */
     static float lg[2][VW_MAX + 1], lz[2][VW_MAX + 1]; int lrow = -1;
     const uint32_t *lt[L_SLOTS] = {0};
     float sunx = 0, suny = 0; uint32_t sunc = 0; int sun = 0;
@@ -1066,15 +1114,6 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
     if (light) {
         double sd[3];
         sun = light_sun(sd, &sunc) && sun_at(f, sd, n, &sunx, &suny);
-        uint32_t was = 0, is = light_cockpit(0);
-        for (int y = 0; y < 200; y++)
-            for (int x = 0; x < 320; x++) {
-                int col = x - f->x0, r0 = y - f->y0;
-                if (col >= 0 && col < f->vw && r0 >= 0 && r0 < f->vh && f->vis[r0 * f->vw + col]) continue;
-                uint32_t c = h->low[y * 320 + x];
-                if (c != was) { was = c; is = light_cockpit(c); }
-                for (int yy = 0; yy < n; yy++) for (int xx = 0; xx < n; xx++) out[((size_t)y * n + yy) * OW + x * n + xx] = is;
-            }
     }
     int day_sky = (f->nib_rgba[pattern_nib(f->sky_word, 0)] & 0xFFFFFF) == (SKY_RGBA & 0xFFFFFF);   /* the bands are for the sky of midday */
     for (int y = 0; y < HH; y++) {
@@ -1089,14 +1128,17 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
             light_row(f, row + 1, lg[1], lz[1]); lrow = row;
         }
         float fy = (y % n + 0.5f) * (float)gx_k;
-        for (int x = 0; x < HW; x++) {
-            int col = x / n, pi = row * f->vw + col;
+        for (int col = 0; col < f->vw; col++) {
+            int pi = row * f->vw + col;
             if (!f->vis[pi]) continue;
+            const uint16_t own = f->own[pi];
+            const int nib = buf_nib(f, col, row), skyn = pattern_nib(f->sky_word, col);
+            for (int x = col * n; x < (col + 1) * n; x++) {
             if (light) {
-                uint16_t o = f->own[pi], id = r[x];
+                uint16_t o = own, id = r[x];
                 float fx = (x % n + 0.5f) * (float)gx_k;
                 float g0 = lg[0][col] + (lg[1][col] - lg[0][col]) * fy, g1 = lg[0][col + 1] + (lg[1][col + 1] - lg[0][col + 1]) * fy;
-                int g = (int)(g0 + (g1 - g0) * fx + 0.5f), z = 0, slot, use, nib = buf_nib(f, col, row), skyn = pattern_nib(f->sky_word, col);
+                int g = (int)(g0 + (g1 - g0) * fx + 0.5f), z = 0, slot, use;
                 if (o == OWN_SUN && id < ID_SPRITE) o = OWN_BG;
                 int land = 0, air = 0, sky = 0;   /* air: stands in the air, without the haze of the ground behind it */
                 if (o == OWN_FLAT) { use = nib; land = 1; sky = nib == skyn && id == ID_SKY; }
@@ -1133,14 +1175,13 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
                 dst[x] = LT(slot, f->noon_rgba[use])[z * L_GLOW + g];
                 continue;
             }
-            uint16_t o = f->own[pi];
+            uint16_t o = own;
             if (o == OWN_OTHER || o == OWN_SUN || o == OWN_FLAT) continue;
             if (o == OWN_LINE) { if (m->hires_sources) dst[x] = 0xFF00FFFFu; continue; }
             if (o == OWN_BG && !f->hz_ok) continue;
             uint16_t id = r[x];
             if (dots && (id == ID_GROUND ? dot_ground : id < f->np && dotok[id])) h->gmask[(size_t)y * HW + x] = 1;
-            uint8_t b = f->buf[pi >> 1];
-            int nib = col & 1 ? b & 15 : b >> 4, use, skyn = pattern_nib(f->sky_word, col);
+            int use;
             uint32_t c;
             if (id >= ID_SPRITE && id < ID_SPRITE + 16) use = id & 15;
             else if (id == ID_NONE) use = nib;
@@ -1165,6 +1206,7 @@ static int hires_compose(void *v, Machine *m, int n, uint32_t *out) {
                 c = ((c >> 1) & 0x7F7F7F) + ((t >> 1) & 0x7F7F7F) + 0xFF000000u;
             }
             dst[x] = c;
+            }
         }
     }
     if (dots) draw_dots(f, n, light, !m->dots_random, m->dots_spacing, out + (size_t)f->y0 * n * OW + f->x0 * n, OW, HW, (200 - f->y0) * n < HH ? (200 - f->y0) * n : HH, h->gmask);

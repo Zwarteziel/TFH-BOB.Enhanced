@@ -15,4 +15,4 @@ $CC -O2 -std=c11 -Wall -Wno-unused-function -Wno-misleading-indentation -Wno-for
   -lversion -luuid -ladvapi32 -lsetupapi -lshell32 -ldinput8 -mwindows -static
 echo "built build/win/BOB-Enhanced.exe"
 # test runner without a window (Linux): build/headless <gamedir> <ms> <script>
-cc -O2 -w $CORE_INC -Isrc -o build/headless $CORE_HEADLESS_SRC src/game.c src/hires.c src/light.c -lm 2>/dev/null && echo "built build/headless" || true
+cc -O2 -w $CORE_INC -Isrc -o build/headless $CORE_HEADLESS_SRC src/game.c src/hires.c src/light.c -lm -lpthread 2>/dev/null && echo "built build/headless" || true
