@@ -1,6 +1,6 @@
 /* Version, used by the program, the ini file and the Windows file properties. */
 #ifndef BOB_VERSION_H
 #define BOB_VERSION_H
-#define APP_VERSION "0.1.34"
-#define APP_VERSION_NUM 0,1,34,0
+#define APP_VERSION "0.1.35"
+#define APP_VERSION_NUM 0,1,35,0
 #endif

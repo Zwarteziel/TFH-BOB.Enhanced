@@ -3,7 +3,7 @@
 
 # Their Finest Hour: The Battle of Britain Enhanced
 
-Version 0.1.34
+Version 0.1.35
 
 In 1989 Lucasfilm Games released **Their Finest Hour: The Battle of Britain**,
 Lawrence Holland's sequel to Battlehawks 1942. You fly for the RAF or the
@@ -40,6 +40,12 @@ _Sound_
   
 <br /> 
 
+_Settings menu_
+- **Settings while you play**: Ctrl+M opens a menu in the style of a DOS text screen with nearly all settings, each with a short explanation. The game waits while it is open. The tab Input has a page for the gamepad and one for a flight stick, with up to 32 buttons. Its colours are ice blue; amber, green, white or your own colours are there too.
+
+  
+<br />
+
 _Gameplay_
 - **Steady frame rate**: The flight view runs at a steady 30 frames per second, so the game no longer slows down when many planes and bullets are on screen. With `frame_pacing=on` (the default) every frame stays on the screen equally long.
 
@@ -65,7 +71,7 @@ _Controls_
 
 <br /> 
 
-All these changes can be turned on or off in the ini file or with hotkeys.
+All these changes can be turned on or off in the settings menu (Ctrl+M), in the ini file or with hotkeys.
 
 <br />
 
@@ -76,7 +82,8 @@ All these changes can be turned on or off in the ini file or with hotkeys.
 2. Start `BOB-Enhanced.exe`.
 
 On first start the program writes `bob-enhanced.ini` next to the exe. All
-settings are in that file, each with a short explanation.
+settings are in that file, each with a short explanation. Most of them are also
+in the settings menu (Ctrl+M).
 
 <br />
 
@@ -87,6 +94,7 @@ All keys of the original work (see the manual).
 | Key | Action |
 |---|---|
 | Alt+Enter or F11 | Full screen on/off |
+| Ctrl+M | Settings menu; the game waits (gamepad: press both sticks in) |
 | F12 | Screenshot |
 | Ctrl+F1 | EGA / VGA monitor (saved) |
 | Keypad 0 | Look up (in flight; an addition, see above) |
@@ -104,7 +112,7 @@ All keys of the original work (see the manual).
 ## Building from source
 
 The Windows build is cross-compiled on Linux with mingw-w64 and a static SDL3
-3.2 (see `build.sh`). The emulation layer is in `core/` (a git subtree of
+3.4 (see `build.sh`). The emulation layer is in `core/` (a git subtree of
 [ZWZ.DOS.Enhanced.Core](https://github.com/Zwarteziel/ZWZ.DOS.Enhanced.Core), the core shared by the Enhanced projects).
 `core/tools/headless.c` runs the game without a window from a script with key
 presses, mouse clicks and screenshots, for tests.
@@ -118,6 +126,9 @@ presses, mouse clicks and screenshots, for tests.
 - CRT shaders and image adjustments (`core/third_party/dosbox-staging-shaders`):
   MIT, (c) The DOSBox Staging Team, Hyllian, Tyrells and others.
 - SDL3 (linked statically in the Windows build): zlib licence.
+- Characters of the settings menu and the DOS text screen (`core/pc/text_fonts.inc`): from the Ultimate Oldschool PC Font Pack
+  by VileR (https://int10h.org/oldschool-pc-fonts/), CC BY-SA 4.0, changed from outlines to bits.
+  See `core/third_party/LICENSE.oldschool-pc-fonts`.
 - 8x8 BIOS font: derived from font8x8 by Daniel Hepper (public domain).
 - Icon: original artwork made for this project, GPL-3.0-or-later.
 - Their Finest Hour: The Battle of Britain is (c) Lucasfilm Games / LucasArts.

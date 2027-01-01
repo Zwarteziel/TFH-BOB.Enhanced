@@ -17,11 +17,14 @@
 #include "machine.h"
 #include "light.h"
 #include "host.h"
+#include "bob_menu.h"
 
 static int campaign_hours;   /* see campaign_hour */
 static int look_up = 1;         /* ini look_up: hat up and keypad 0 look up */
 
-static void defaults(Config *c) { c->graphics = 0; c->detail = 2; c->sky_bands = 3; look_up = 1; }
+static void defaults(Config *c) { c->graphics = 0; c->detail = 2; c->sky_bands = 3; look_up = 1;
+    strcpy(c->pad[9], "G"); strcpy(c->pad[10], "P");   /* LB, RB: to a gunner, to the pilot; the core has the rudder there, which this game does not have */
+}
 
 static void ini_write(FILE *f, const Config *c) {
     fprintf(f,
@@ -428,6 +431,10 @@ const GameInfo GAME = {
     .look = look,
     .key_filter = key_filter,
     .key = key,
+    .menu = bob_menu,
+    .menu_theme = "ice",
+    .menu_custom = bob_menu_custom,
+    .menu_actions = bob_menu_actions,
     .view = &bob_view,
     .view_help = "; Experimental high-resolution 3D view (VGA only; Ctrl+F4 switches it): sky,\n; ground and polygons (land, sea, fields, buildings) are drawn at 2, 3 or 4\n; times the resolution, and so are the aircraft; the cockpit stays as it is.\n; 0 = off\n",
     .post_help = "; Bands of colour in the sky in the flight view (VGA only): 3 = subtle, ending\n; in the game's own sky colour (default), 2 = subtle, as SWOTL draws them,\n; 1 = light to deep blue, 0 = the game's single sky colour\n",
